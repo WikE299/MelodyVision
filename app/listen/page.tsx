@@ -1220,6 +1220,12 @@ export default function ListenPage() {
         conversationId: conversationState.id,
         musicianId: charId,
         characterCount: comment.length,
+        agentProfileVersion: typeof data.profileVersion === "string" ? data.profileVersion : null,
+        model: typeof data.model === "string" ? data.model : null,
+        attempts: typeof data.attempts === "number" ? data.attempts : null,
+        focusLens: typeof data.focusLens === "string" ? data.focusLens : null,
+        validationPassed: data.validation?.passed === true,
+        validationReasons: Array.isArray(data.validation?.reasons) ? data.validation.reasons : [],
       });
     } catch (error) {
       console.error(error);

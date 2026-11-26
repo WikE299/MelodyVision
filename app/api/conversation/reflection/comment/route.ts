@@ -55,6 +55,9 @@ export async function POST(request: NextRequest) {
       comment: result.comment,
       model: result.model,
       profileVersion: result.profileVersion,
+      attempts: result.attempts,
+      focusLens: result.focusLens,
+      validation: result.validation,
     });
   } catch (error) {
     console.error("Reflective comment API error:", error);

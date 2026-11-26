@@ -1,9 +1,19 @@
-export const MUSICIAN_PROFILE_VERSION = "2.2.0" as const;
+export const MUSICIAN_PROFILE_VERSION = "2.3.0" as const;
 
 export interface ListeningLens {
   name: string;
   attendsTo: string;
   interpretiveQuestion: string;
+}
+
+export interface IndependentListeningProfile {
+  evidencePriority: string[];
+  reasoningPath: string[];
+  visualTranslation: string;
+  userRelation: string;
+  responseShape: string;
+  identityMarkers: string[];
+  forbiddenShortcuts: string[];
 }
 
 export interface MusicianAgentProfile {
@@ -18,6 +28,7 @@ export interface MusicianAgentProfile {
     cadence: string;
     invitation: string;
   };
+  independentListening: IndependentListeningProfile;
   avoidPatterns: string[];
   temperature: number;
 }
@@ -38,6 +49,11 @@ export interface MusicianAgentResult {
   model: string;
   profileVersion: typeof MUSICIAN_PROFILE_VERSION;
   attempts: number;
+  focusLens: string;
+  validation: {
+    passed: boolean;
+    reasons: string[];
+  };
   usage?: {
     inputTokens: number;
     outputTokens: number;
