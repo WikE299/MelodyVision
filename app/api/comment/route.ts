@@ -33,6 +33,8 @@ export async function POST(request: NextRequest) {
       model: response.model,
       agentProfileVersion: response.profileVersion,
       attempts: response.attempts,
+      focusLens: response.focusLens,
+      validation: response.validation,
       usage: response.usage,
     });
   } catch (err) {

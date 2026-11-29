@@ -10,6 +10,7 @@ import {
   getExternalMusicPlaybackUrl,
   MUSIC_SEARCH_TAG_GROUPS,
   MUSIC_SEARCH_TAGS,
+  toggleMusicSearchTagSelection,
   type ExternalMusicResult,
 } from "@/lib/audio/external-music";
 import { analyzeAudioFile } from "@/lib/audio/web-analyzer";
@@ -121,13 +122,12 @@ const COPY = {
     tags: "标签",
     source: "来源",
     license: "授权",
-    searchPlaceholder: "输入曲名、风格、情绪或场景",
-    searchAction: "搜索",
-    searchIntro: "搜索 Jamendo 开放音乐库。只展示允许下载的曲目，点击后会下载并进入分析流程。",
+    searchIntro: "每组最多选择一个标签，选择后自动更新结果。这里只展示可试听、可下载的开放授权曲目。",
     searchEmpty: "暂时没有匹配结果，可以换个关键词，或改用示例/上传自己的音频。",
-    searchIdle: "输入关键词或选择标签后开始搜索。",
+    searchIdle: "选择标签后，匹配的音乐会显示在这里。",
     searchLoading: "正在搜索开放音乐库...",
     searchConfigMissing: "搜索音乐需要配置 JAMENDO_CLIENT_ID。示例音乐和上传音频仍可使用。",
+    closeAudioPicker: "关闭选曲",
     artist: "艺术家",
     uploadTitle: "已有音频文件？上传自己的音乐",
     studyTitle: "准备进入聆听实验",
@@ -207,13 +207,12 @@ const COPY = {
     tags: "Tags",
     source: "Source",
     license: "License",
-    searchPlaceholder: "Search by title, style, mood, or scene",
-    searchAction: "Search",
-    searchIntro: "Search Jamendo's open music library. Only downloadable tracks are shown.",
+    searchIntro: "Choose up to one tag per group. Results update automatically and include only playable, downloadable tracks.",
     searchEmpty: "No matches yet. Try another keyword, the example, or your own upload.",
-    searchIdle: "Enter a keyword or choose tags to search.",
+    searchIdle: "Choose tags to see matching music here.",
     searchLoading: "Searching the open music library...",
     searchConfigMissing: "Music search requires JAMENDO_CLIENT_ID. Examples and uploads still work.",
+    closeAudioPicker: "Close music picker",
     artist: "Artist",
     uploadTitle: "Have an audio file? Upload your own music",
     studyTitle: "Prepare for the listening study",
@@ -276,12 +275,14 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
   const [studyMusicSelectionOpen, setStudyMusicSelectionOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState<ListeningPath | null>(null);
   const [activeInputMode, setActiveInputMode] = useState<InputMode | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
   const [selectedSearchTags, setSelectedSearchTags] = useState<string[]>([]);
   const [externalResults, setExternalResults] = useState<ExternalMusicResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchPerformed, setSearchPerformed] = useState(false);
   const [preparingSearchAudio, setPreparingSearchAudio] = useState<{ id: string; progress: number | null } | null>(null);
+  const selectedSearchTagsRef = useRef<string[]>([]);
+  const searchRequestRef = useRef<AbortController | null>(null);
+  const searchAudioDownloadsRef = useRef(new Map<string, Promise<File>>());
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisElapsedSeconds, setAnalysisElapsedSeconds] = useState(0);
   const [analysisServiceReady, setAnalysisServiceReady] = useState(false);
@@ -293,6 +294,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
   const [activeStudyAudioSlot, setActiveStudyAudioSlot] = useState<StudyAudioSlot>(0);
   const copy = COPY[language];
   const showStudyMusicSelection = studyMusicSelectionOpen && Boolean(studyPayload);
+  const showExpandedAudioPicker = activeInputMode === "examples" || activeInputMode === "search";
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -377,6 +379,21 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     }, 1000);
     return () => window.clearInterval(timer);
   }, [analyzing]);
+
+  useEffect(() => {
+    if (!showExpandedAudioPicker) return;
+
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveInputMode(null);
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [showExpandedAudioPicker]);
 
   const handleFileSelect = async (
     file: File | null,
@@ -589,14 +606,14 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     id,
     title,
     sourceUrl,
+    reportProgress = true,
   }: {
     id: string;
     title: string;
     sourceUrl?: string;
+    reportProgress?: boolean;
   }): Promise<File> => {
-    const downloadResponse = await fetch(getExternalMusicPlaybackUrl(id), {
-      headers: sourceUrl ? { "X-MelodyVision-Audio-Source": sourceUrl } : undefined,
-    });
+    const downloadResponse = await fetch(getExternalMusicPlaybackUrl(id, sourceUrl));
     if (!downloadResponse.ok) {
       const data = await downloadResponse.json().catch(() => null) as { error?: string } | null;
       throw new Error(data?.error || copy.downloadFailed);
@@ -620,13 +637,42 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       chunk.set(value);
       chunks.push(chunk.buffer);
       receivedBytes += value.byteLength;
-      setPreparingSearchAudio({
-        id,
-        progress: totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null,
-      });
+      if (reportProgress) {
+        setPreparingSearchAudio({
+          id,
+          progress: totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null,
+        });
+      }
     }
     if (receivedBytes < 1024) throw new Error(copy.downloadFailed);
     return new File(chunks, `${title}.mp3`, { type: contentType });
+  };
+
+  const ensureSearchAudioFile = async (
+    choice: StudyAudioChoice,
+    reportProgress: boolean
+  ): Promise<File> => {
+    const cached = await getStudyAudioFile(choice.id);
+    if (cached) return cached;
+    const pending = searchAudioDownloadsRef.current.get(choice.id);
+    if (pending) return pending;
+    if (!choice.catalogItemId) throw new Error("STUDY_SEARCH_AUDIO_MISSING");
+
+    const download = downloadSearchAudio({
+      id: choice.catalogItemId,
+      title: choice.name,
+      sourceUrl: choice.remoteSourceUrl || undefined,
+      reportProgress,
+    })
+      .then(async (file) => {
+        await saveStudyAudioFile(choice.id, file);
+        return file;
+      })
+      .finally(() => {
+        searchAudioDownloadsRef.current.delete(choice.id);
+      });
+    searchAudioDownloadsRef.current.set(choice.id, download);
+    return download;
   };
 
   const studyChoiceFromCatalog = (item: AudioCatalogItem): StudyAudioChoice => ({
@@ -653,9 +699,9 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     tags: item.tags,
     source: "Jamendo",
     sourceUrl: item.sourceUrl,
-    playbackUrl: getExternalMusicPlaybackUrl(item.id),
+    playbackUrl: getExternalMusicPlaybackUrl(item.id, item.previewUrl),
     catalogItemId: item.id,
-    remoteSourceUrl: null,
+    remoteSourceUrl: item.previewUrl,
     fileName: `${item.title}.mp3`,
     fileSize: 0,
     mimeType: "audio/mpeg",
@@ -664,25 +710,15 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
   const chooseSearchedStudyAudio = async (item: ExternalMusicResult) => {
     if (analyzing || preparingSearchAudio) return;
     const choice = studyChoiceFromSearch(item);
-    setPreparingSearchAudio({ id: item.id, progress: 0 });
     setError(null);
     try {
-      const cachedFile = await getStudyAudioFile(choice.id);
-      if (cachedFile) {
-        await chooseStudyAudio({ ...choice, fileSize: cachedFile.size });
-        return;
-      }
-      const file = await downloadSearchAudio({
-        id: item.id,
-        title: item.title,
-        sourceUrl: item.previewUrl,
+      await chooseStudyAudio(choice);
+      void ensureSearchAudioFile(choice, false).catch((error) => {
+        console.warn("Background study music cache failed:", error);
       });
-      await chooseStudyAudio({ ...choice, fileSize: file.size }, file);
     } catch (err) {
       console.error("Study music cache failed:", err);
       setError(copy.downloadFailed);
-    } finally {
-      setPreparingSearchAudio(null);
     }
   };
 
@@ -760,23 +796,28 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       return;
     }
     if (choice.sourceKind === "search") {
-      let file = await getStudyAudioFile(choice.id);
-      if (!file) {
-        if (!choice.catalogItemId) throw new Error("STUDY_SEARCH_AUDIO_MISSING");
-        setPreparingSearchAudio({ id: choice.catalogItemId, progress: 0 });
+      setPreparingSearchAudio({ id: choice.catalogItemId || choice.id, progress: 0 });
+      try {
         try {
-          file = await downloadSearchAudio({ id: choice.catalogItemId, title: choice.name });
-          await saveStudyAudioFile(choice.id, file);
-        } finally {
-          setPreparingSearchAudio(null);
+          const file = await ensureSearchAudioFile(choice, true);
+          await handleFileSelect(file, {
+            ...context,
+            playbackUrl: choice.playbackUrl,
+            remoteSourceUrl: undefined,
+            fileSize: file.size,
+          });
+        } catch (cacheError) {
+          if (!choice.remoteSourceUrl) throw cacheError;
+          console.warn("Local search-audio cache unavailable; using remote analysis.", cacheError);
+          await handleFileSelect(null, {
+            ...context,
+            playbackUrl: choice.playbackUrl,
+            remoteSourceUrl: choice.remoteSourceUrl,
+          });
         }
+      } finally {
+        setPreparingSearchAudio(null);
       }
-      await handleFileSelect(file, {
-        ...context,
-        playbackUrl: undefined,
-        remoteSourceUrl: undefined,
-        fileSize: file.size,
-      });
       return;
     }
     await handleFileSelect(null, context);
@@ -850,22 +891,37 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
   };
 
   const toggleSearchTag = (tagId: string) => {
-    setSelectedSearchTags((current) =>
-      current.includes(tagId) ? current.filter((id) => id !== tagId) : [...current, tagId]
-    );
+    const nextTags = toggleMusicSearchTagSelection(selectedSearchTagsRef.current, tagId);
+    selectedSearchTagsRef.current = nextTags;
+    setSelectedSearchTags(nextTags);
+    void handleMusicSearch(nextTags);
   };
 
-  const handleMusicSearch = async () => {
+  const handleMusicSearch = async (tagIds: string[]) => {
+    searchRequestRef.current?.abort();
+    if (tagIds.length === 0) {
+      searchRequestRef.current = null;
+      setSearchLoading(false);
+      setSearchPerformed(false);
+      setExternalResults([]);
+      setError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    searchRequestRef.current = controller;
     setSearchLoading(true);
     setSearchPerformed(true);
+    setExternalResults([]);
     setError(null);
 
     try {
       const params = new URLSearchParams();
-      if (searchQuery.trim()) params.set("q", searchQuery.trim());
-      if (selectedSearchTags.length > 0) params.set("tags", selectedSearchTags.join(","));
+      params.set("tags", tagIds.join(","));
 
-      const res = await fetch(`/api/music/search?${params.toString()}`);
+      const res = await fetch(`/api/music/search?${params.toString()}`, {
+        signal: controller.signal,
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || copy.searchFailed);
@@ -873,6 +929,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
 
       setExternalResults(Array.isArray(data.results) ? data.results : []);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       console.error("Music search failed:", err);
       setExternalResults([]);
       const message = err instanceof Error && err.message.includes("JAMENDO_CLIENT_ID")
@@ -880,7 +937,10 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
         : copy.searchFailed;
       setError(message);
     } finally {
-      setSearchLoading(false);
+      if (searchRequestRef.current === controller) {
+        searchRequestRef.current = null;
+        setSearchLoading(false);
+      }
     }
   };
 
@@ -888,19 +948,14 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     if (analyzing) return;
     setAnalysisElapsedSeconds(0);
     setAnalyzing(true);
-    setPreparingSearchAudio({ id: item.id, progress: 0 });
     setError(null);
 
     try {
-      const file = await downloadSearchAudio({
-        id: item.id,
-        title: item.title,
-        sourceUrl: item.previewUrl,
-      });
-      await handleFileSelect(file, {
+      await handleFileSelect(null, {
         sourceKind: "search",
         fileName: `${item.title}.mp3`,
-        fileSize: file.size,
+        playbackUrl: getExternalMusicPlaybackUrl(item.id, item.previewUrl),
+        remoteSourceUrl: item.previewUrl,
         catalogItemId: item.id,
         sourceMetadata: {
           title: item.title,
@@ -914,9 +969,25 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       console.error("External music download failed:", err);
       setAnalyzing(false);
       setError(copy.downloadFailed);
-    } finally {
-      setPreparingSearchAudio(null);
     }
+  };
+
+  const selectCatalogFromPicker = (item: AudioCatalogItem) => {
+    setActiveInputMode(null);
+    if (studyMode === true) {
+      void chooseStudyAudio(studyChoiceFromCatalog(item));
+      return;
+    }
+    void handleCatalogSelect(item);
+  };
+
+  const selectExternalFromPicker = (item: ExternalMusicResult) => {
+    setActiveInputMode(null);
+    if (studyMode === true) {
+      void chooseSearchedStudyAudio(item);
+      return;
+    }
+    void handleExternalSelect(item);
   };
 
   const beginOrResumeStudy = async () => {
@@ -1355,6 +1426,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                       data-input-mode={mode}
                       disabled={analyzing}
                       aria-expanded={active}
+                      aria-haspopup={mode === "examples" || mode === "search" ? "dialog" : undefined}
                       onClick={() => setActiveInputMode((current) => (current === mode ? null : mode))}
                       className={`relative rounded-[20px] border px-2 text-left transition sm:px-5 ${
                         active
@@ -1369,131 +1441,16 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                 })}
               </div>
 
-              {activeInputMode && (
-                <div className={`mt-2 rounded-[20px] border border-[#d0a06c]/44 bg-[#211b25]/84 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_58px_rgba(0,0,0,0.28)] backdrop-blur ${
-                  studyMode === true && showStudyMusicSelection ? "max-h-[154px] overflow-y-auto" : ""
-                }`}>
-                  {activeInputMode === "examples" && (
-                    <div>
-                      <div className="mb-2 flex items-end justify-between gap-4">
-                        <div>
-                          <h2 className="text-base font-semibold text-[#ffe7c4]">{copy.examplesTitle}</h2>
-                          <p className="mt-0.5 text-[11px] text-[#c9ad91]">{copy.examplesDesc}</p>
-                        </div>
-                      </div>
-                      <div className={`grid gap-1.5 md:grid-cols-2 ${showStudyMusicSelection ? "lg:grid-cols-8" : "lg:grid-cols-4"}`}>
-                        {audioCatalog.map((item) => (
-                          <CatalogItemCard
-                            key={item.id}
-                            item={item}
-                            disabled={analyzing}
-                            onSelect={(item) => studyMode === true
-                              ? void chooseStudyAudio(studyChoiceFromCatalog(item))
-                              : void handleCatalogSelect(item)}
-                            copy={studyMode === true ? { ...copy, startWithThis: copy.studyMusicChoose } : copy}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {activeInputMode === "search" && (
-                    <div>
-                      <p className="mb-3 text-center text-sm text-[#ffe0ad]/78">{copy.searchIntro}</p>
-                      <div className="flex gap-2">
-                        <input
-                          value={searchQuery}
-                          onChange={(event) => setSearchQuery(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") void handleMusicSearch();
-                          }}
-                          disabled={analyzing || searchLoading}
-                          placeholder={copy.searchPlaceholder}
-                          className="h-12 min-w-0 flex-1 rounded-full border border-[#d0a06c]/45 bg-[#16121d]/86 px-5 text-sm text-[#ffe8c8] outline-none transition placeholder:text-[#b39678] focus:border-[#ffd083]"
-                        />
-                        <button
-                          type="button"
-                          disabled={analyzing || searchLoading}
-                          onClick={() => void handleMusicSearch()}
-                          className={`h-12 shrink-0 rounded-full border px-5 text-sm font-semibold transition ${
-                            analyzing || searchLoading
-                              ? "cursor-not-allowed border-[#d0a06c]/25 bg-[#2b2430]/65 text-[#b99b78]"
-                              : "cursor-pointer border-[#ffd083] bg-[#ffd083] text-[#2c2028] hover:bg-[#ffe0a6]"
-                          }`}
-                        >
-                          {copy.searchAction}
-                        </button>
-                      </div>
-                      <div className="mt-4 space-y-3">
-                        {MUSIC_SEARCH_TAG_GROUPS.map((group) => (
-                          <div key={group.id} className="flex flex-wrap items-center gap-2">
-                            <span className="w-16 shrink-0 text-xs text-[#b99b78]">{group.label}</span>
-                            {MUSIC_SEARCH_TAGS.filter((tag) => tag.group === group.id).map((tag) => {
-                              const selected = selectedSearchTags.includes(tag.id);
-                              return (
-                                <button
-                                  key={tag.id}
-                                  type="button"
-                                  disabled={analyzing || searchLoading}
-                                  onClick={() => toggleSearchTag(tag.id)}
-                                  className={`rounded-full border px-3 py-1 text-xs transition ${
-                                    selected
-                                      ? "border-[#ffd083] bg-[#ffd083]/18 text-[#ffe5bd]"
-                                      : "border-[#d0a06c]/28 bg-[#18131f]/70 text-[#c9ad91] hover:border-[#ffd083]/70"
-                                  }`}
-                                >
-                                  {tag.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                      <div className="mt-4 grid max-h-[360px] gap-3 overflow-y-auto pr-1">
-                        {searchLoading && (
-                          <div className="rounded-[18px] border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-5 text-center text-sm text-[#ccb092]">
-                            {copy.searchLoading}
-                          </div>
-                        )}
-                        {!searchLoading && !searchPerformed && (
-                          <div className="rounded-[18px] border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-5 text-center text-sm text-[#ccb092]">
-                            {copy.searchIdle}
-                          </div>
-                        )}
-                        {!searchLoading && searchPerformed && externalResults.length === 0 && (
-                          <div className="rounded-[18px] border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-5 text-center text-sm text-[#ccb092]">
-                            {copy.searchEmpty}
-                          </div>
-                        )}
-                        {!searchLoading && externalResults.map((item) => (
-                          <ExternalMusicCard
-                            key={`${item.provider}-${item.id}`}
-                            item={item}
-                            disabled={analyzing || Boolean(preparingSearchAudio)}
-                            preparing={preparingSearchAudio?.id === item.id}
-                            progress={preparingSearchAudio?.id === item.id ? preparingSearchAudio.progress : null}
-                            onSelect={(item) => studyMode === true
-                              ? void chooseSearchedStudyAudio(item)
-                              : void handleExternalSelect(item)}
-                            copy={studyMode === true ? { ...copy, startWithThis: copy.studyMusicChoose } : copy}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {activeInputMode === "upload" && (
-                    <div>
-                      <p className="mb-3 text-center text-sm text-[#ffe0ad]/80">{copy.uploadTitle}</p>
-                      <AudioUploader
-                        onFileSelect={(file) => studyMode === true
-                          ? void chooseUploadedStudyAudio(file)
-                          : void handleFileSelect(file)}
-                        disabled={analyzing}
-                        language={language}
-                      />
-                    </div>
-                  )}
+              {activeInputMode === "upload" && (
+                <div className="mt-2 rounded-[20px] border border-[#d0a06c]/44 bg-[#211b25]/84 p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_58px_rgba(0,0,0,0.28)] backdrop-blur">
+                  <p className="mb-3 text-center text-sm text-[#ffe0ad]/80">{copy.uploadTitle}</p>
+                  <AudioUploader
+                    onFileSelect={(file) => studyMode === true
+                      ? void chooseUploadedStudyAudio(file)
+                      : void handleFileSelect(file)}
+                    disabled={analyzing}
+                    language={language}
+                  />
                 </div>
               )}
               {studyMode === true && showStudyMusicSelection && (
@@ -1514,6 +1471,126 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
             </div>
           </div>
         </section>
+
+        {showExpandedAudioPicker && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0910]/82 p-3 backdrop-blur-md sm:p-6"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setActiveInputMode(null);
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="audio-picker-title"
+              className="flex h-[min(86vh,800px)] w-full max-w-[1240px] flex-col overflow-hidden border border-[#d4a064]/55 bg-[#1c1721]/98 shadow-[0_32px_100px_rgba(0,0,0,0.62)]"
+            >
+              <header className="flex shrink-0 items-start justify-between gap-6 border-b border-[#d0a06c]/28 px-5 py-4 sm:px-7 sm:py-5">
+                <div>
+                  <h2 id="audio-picker-title" className="font-serif text-2xl font-semibold text-[#ffe7c4] sm:text-3xl">
+                    {activeInputMode === "examples" ? copy.examplesTitle : copy.modes.search.title}
+                  </h2>
+                  <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[#c9ad91]">
+                    {activeInputMode === "examples" ? copy.examplesDesc : copy.searchIntro}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setActiveInputMode(null)}
+                  title={copy.closeAudioPicker}
+                  aria-label={copy.closeAudioPicker}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#d0a06c]/38 bg-[#17121c] text-2xl leading-none text-[#d6b48e] transition hover:border-[#ffd083] hover:bg-[#302532] hover:text-[#ffe7c4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffd083]"
+                >
+                  ×
+                </button>
+              </header>
+
+              {activeInputMode === "examples" && (
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {audioCatalog.map((item) => (
+                      <CatalogItemCard
+                        key={item.id}
+                        item={item}
+                        disabled={analyzing}
+                        onSelect={selectCatalogFromPicker}
+                        copy={studyMode === true ? { ...copy, startWithThis: copy.studyMusicChoose } : copy}
+                        expanded
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeInputMode === "search" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="shrink-0 border-b border-[#d0a06c]/22 px-5 py-4 sm:px-7">
+                    <div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
+                      {MUSIC_SEARCH_TAG_GROUPS.map((group) => (
+                        <div key={group.id} className="flex min-w-0 items-start gap-3">
+                          <span className="w-16 shrink-0 pt-1.5 text-xs font-semibold text-[#b99b78]">{group.label}</span>
+                          <div className="flex flex-wrap gap-2">
+                            {MUSIC_SEARCH_TAGS.filter((tag) => tag.group === group.id).map((tag) => {
+                              const selected = selectedSearchTags.includes(tag.id);
+                              return (
+                                <button
+                                  key={tag.id}
+                                  type="button"
+                                  disabled={analyzing}
+                                  aria-pressed={selected}
+                                  onClick={() => toggleSearchTag(tag.id)}
+                                  className={`rounded-full border px-3 py-1.5 text-xs transition ${
+                                    selected
+                                      ? "border-[#ffd083] bg-[#ffd083]/18 text-[#ffe5bd] shadow-[0_0_14px_rgba(255,208,131,0.12)]"
+                                      : "border-[#d0a06c]/28 bg-[#18131f]/70 text-[#c9ad91] hover:border-[#ffd083]/70 hover:text-[#f1d0a9]"
+                                  }`}
+                                >
+                                  {tag.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-7">
+                    <div className="grid gap-4 xl:grid-cols-2">
+                      {searchLoading && (
+                        <div className="col-span-full border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-8 text-center text-sm text-[#ccb092]">
+                          {copy.searchLoading}
+                        </div>
+                      )}
+                      {!searchLoading && !searchPerformed && (
+                        <div className="col-span-full border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-8 text-center text-sm text-[#ccb092]">
+                          {copy.searchIdle}
+                        </div>
+                      )}
+                      {!searchLoading && searchPerformed && externalResults.length === 0 && (
+                        <div className="col-span-full border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-8 text-center text-sm text-[#ccb092]">
+                          {copy.searchEmpty}
+                        </div>
+                      )}
+                      {!searchLoading && externalResults.map((item) => (
+                        <ExternalMusicCard
+                          key={`${item.provider}-${item.id}`}
+                          item={item}
+                          disabled={analyzing || Boolean(preparingSearchAudio)}
+                          preparing={preparingSearchAudio?.id === item.id}
+                          progress={preparingSearchAudio?.id === item.id ? preparingSearchAudio.progress : null}
+                          onSelect={selectExternalFromPicker}
+                          copy={studyMode === true ? { ...copy, startWithThis: copy.studyMusicChoose } : copy}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
 
         {analyzing && (
           <div className="fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#f0bc72]/35 bg-[#1d1825]/86 px-5 py-3 text-sm text-[#ffe0b1] shadow-[0_14px_48px_rgba(0,0,0,0.35)] backdrop-blur">
@@ -1583,7 +1660,7 @@ function ExternalMusicCard({
         </p>
       </div>
       <div className="flex flex-col gap-2">
-        <audio controls preload="none" src={getExternalMusicPlaybackUrl(item.id)} className="h-9 w-full" aria-label={`${copy.preview} ${item.title}`} />
+        <audio controls preload="metadata" src={getExternalMusicPlaybackUrl(item.id, item.previewUrl)} className="h-9 w-full" aria-label={`${copy.preview} ${item.title}`} />
         <button
           type="button"
           disabled={disabled || !item.downloadable}
@@ -1608,11 +1685,13 @@ function CatalogItemCard({
   disabled,
   onSelect,
   copy,
+  expanded = false,
 }: {
   item: AudioCatalogItem;
   disabled: boolean;
   onSelect: (item: AudioCatalogItem) => void;
   copy: typeof COPY.zh | typeof COPY.en;
+  expanded?: boolean;
 }) {
   const [primaryTag, ...secondaryTags] = item.tags;
 
@@ -1639,7 +1718,9 @@ function CatalogItemCard({
 
   return (
     <div
-      className="flex h-[136px] min-h-0 flex-col rounded-[14px] border border-[#d0a06c]/36 bg-[#18131f]/72 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:border-[#ffd083]/62 hover:bg-[#211925]/86"
+      className={`flex min-h-0 flex-col rounded-[14px] border border-[#d0a06c]/36 bg-[#18131f]/72 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:-translate-y-0.5 hover:border-[#ffd083]/62 hover:bg-[#211925]/86 hover:shadow-[0_16px_36px_rgba(0,0,0,0.24)] ${
+        expanded ? "h-[190px] p-4" : "h-[136px] p-2"
+      }`}
       onMouseEnter={(event) => void playCardPreview(event.currentTarget)}
       onMouseMove={(event) => void playCardPreview(event.currentTarget)}
       onMouseLeave={(event) => pauseCardPreview(event.currentTarget)}
@@ -1648,31 +1729,31 @@ function CatalogItemCard({
       onBlur={(event) => pauseCardPreview(event.currentTarget)}
     >
       <div className="min-w-0 flex-1">
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="rounded-full border border-[#ffd083]/55 bg-[#ffd083]/16 px-2 py-0.5 text-[10px] font-semibold text-[#ffe1a5]">
+        <div className={`${expanded ? "mb-2" : "mb-1"} flex items-center justify-between gap-2`}>
+          <span className={`rounded-full border border-[#ffd083]/55 bg-[#ffd083]/16 font-semibold text-[#ffe1a5] ${expanded ? "px-2.5 py-1 text-[11px]" : "px-2 py-0.5 text-[10px]"}`}>
             {primaryTag}
           </span>
-          <span className="whitespace-nowrap text-[10px] text-[#d7b58f]">
+          <span className={`whitespace-nowrap text-[#d7b58f] ${expanded ? "text-xs" : "text-[10px]"}`}>
             {formatDuration(item.durationSeconds)}
           </span>
         </div>
-        <h3 className="truncate text-xs font-semibold text-[#ffe7c4]" title={item.name}>{item.name}</h3>
-        <p className="mt-0.5 truncate text-[10px] text-[#c9ad91]" title={item.artist}>{item.artist}</p>
-        <div className="mt-1 flex flex-nowrap gap-1 overflow-hidden">
+        <h3 className={`truncate font-semibold text-[#ffe7c4] ${expanded ? "text-base" : "text-xs"}`} title={item.name}>{item.name}</h3>
+        <p className={`mt-0.5 truncate text-[#c9ad91] ${expanded ? "text-xs" : "text-[10px]"}`} title={item.artist}>{item.artist}</p>
+        <div className={`${expanded ? "mt-2" : "mt-1"} flex flex-nowrap gap-1 overflow-hidden`}>
           {secondaryTags.slice(0, 3).map((tag) => (
-            <span key={tag} className="shrink-0 rounded-full bg-[#f0bc72]/12 px-1.5 py-0.5 text-[9px] text-[#f3c98e]">
+            <span key={tag} className={`shrink-0 rounded-full bg-[#f0bc72]/12 px-1.5 py-0.5 text-[#f3c98e] ${expanded ? "text-[10px]" : "text-[9px]"}`}>
               {tag}
             </span>
           ))}
         </div>
       </div>
-      <div className="mt-1 flex flex-col gap-1">
+      <div className={`${expanded ? "mt-2 gap-2" : "mt-1 gap-1"} flex flex-col`}>
         <MiniAudioPreview item={item} copy={copy} />
         <button
           type="button"
           disabled={disabled}
           onClick={() => onSelect(item)}
-          className={`h-6 rounded-full border text-[10px] font-semibold transition ${
+          className={`${expanded ? "h-9 text-xs" : "h-6 text-[10px]"} rounded-full border font-semibold transition ${
             disabled
               ? "cursor-not-allowed border-[#d0a06c]/25 bg-[#2b2430]/65 text-[#b99b78]"
               : "cursor-pointer border-[#ffd083] bg-[#ffd083] text-[#2c2028] shadow-[0_0_24px_rgba(255,194,103,0.32)] hover:bg-[#ffe0a6]"

@@ -12,6 +12,13 @@ test("external music playback uses a stable same-origin URL", () => {
     getExternalMusicPlaybackUrl("track id/1"),
     "/api/music/download?id=track%20id%2F1"
   );
+  assert.equal(
+    getExternalMusicPlaybackUrl(
+      "1210558",
+      "https://prod-1.storage.jamendo.com/?trackid=1210558&format=mp31"
+    ),
+    "/api/music/download?id=1210558&source=https%3A%2F%2Fprod-1.storage.jamendo.com%2F%3Ftrackid%3D1210558%26format%3Dmp31"
+  );
 });
 
 test("music download streams audio and forwards range requests", async () => {

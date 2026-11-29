@@ -19,6 +19,7 @@ import {
   sanitizeImagePromptForProvider,
   type PromptDirectorCoCreationContext,
 } from "../lib/prompts/image-gen.ts";
+import { createCatalogStyleDecision, STYLE_CATALOG } from "../lib/prompts/style-catalog.ts";
 
 function runtime() {
   let id = 0;
@@ -120,6 +121,10 @@ test("Version 2 prompt input preserves VisualBrief fields and exact source refer
 
 test("direct baseline prompt input contains music evidence and no co-creation data", () => {
   const musicProfile = createMusicProfile("music-baseline-v2");
+  const lockedStyleDecision = createCatalogStyleDecision(
+    STYLE_CATALOG[8],
+    ["Bright, playful motion in the shared MusicProfile."]
+  );
   const input = buildPromptDirectorInput(
     characters,
     [],
@@ -133,7 +138,11 @@ test("direct baseline prompt input contains music evidence and no co-creation da
       segments: [{ energy: "舒缓", brightness: "柔和", motion: "流动", texture: "延展" }],
     },
     { musicProfile },
-    "direct_baseline"
+    "direct_baseline",
+    {
+      selectionScope: "shared_music_only",
+      lockedStyleDecision,
+    }
   );
 
   assert.equal(input.generationRole, "direct_baseline");
@@ -141,9 +150,13 @@ test("direct baseline prompt input contains music evidence and no co-creation da
   assert.equal(input.userNote, "");
   assert.equal(input.musicProfile?.id, musicProfile.id);
   assert.equal(input.coCreation, undefined);
+  assert.equal(input.styleSelectionScope, "shared_music_only");
+  assert.deepEqual(input.lockedStyleDecision, lockedStyleDecision);
   const instruction = buildPromptDirectorInstruction(input);
   assert.match(instruction, /music-only reference condition/);
   assert.match(instruction, /sourceMappings.*must be empty/);
+  assert.match(instruction, /Copy lockedStyleDecision into styleDecision exactly/);
+  assert.match(instruction, /changing it would invalidate the comparison/);
   assert.doesNotMatch(instruction, /Treat these co-created fields as authoritative/);
 });
 
