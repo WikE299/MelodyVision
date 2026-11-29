@@ -164,11 +164,11 @@ export async function GET(request: Request) {
     );
   }
 
-  const results = (data.results || [])
+  const mappedResults = (data.results || [])
     .map(mapTrack)
-    .filter((item): item is ExternalMusicResult => Boolean(item))
-    .filter((item) => item.downloadable)
-    .slice(0, 10);
+    .filter((item): item is ExternalMusicResult => Boolean(item));
+  const downloadableResults = mappedResults.filter((item) => item.downloadable);
+  const results = downloadableResults.slice(0, 10);
 
   if (results.length > 0) {
     searchCache.set(cacheKey, {
@@ -177,5 +177,19 @@ export async function GET(request: Request) {
     });
   }
 
-  return Response.json({ provider: "jamendo", results });
+  return Response.json({
+    provider: "jamendo",
+    results,
+    ...(requestUrl.searchParams.get("debug") === "1"
+      ? {
+          diagnostics: {
+            upstreamCount: data.results?.length || 0,
+            mappedCount: mappedResults.length,
+            downloadableCount: downloadableResults.length,
+            upstreamStatus: data.headers?.status || null,
+            upstreamCode: data.headers?.code || null,
+          },
+        }
+      : {}),
+  });
 }
