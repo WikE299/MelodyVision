@@ -16,8 +16,11 @@ export interface ExternalMusicResult {
   downloadable: boolean;
 }
 
-export function getExternalMusicPlaybackUrl(trackId: string): string {
-  return `/api/music/download?id=${encodeURIComponent(trackId)}`;
+export function getExternalMusicPlaybackUrl(trackId: string, sourceUrl?: string): string {
+  const id = encodeURIComponent(trackId);
+  return sourceUrl
+    ? `/api/music/download?id=${id}&source=${encodeURIComponent(sourceUrl)}`
+    : `/api/music/download?id=${id}`;
 }
 
 export interface MusicSearchTag {
@@ -35,13 +38,10 @@ export const MUSIC_SEARCH_TAGS: MusicSearchTag[] = [
   { id: "sad", label: "悲伤", group: "mood", jamendoTags: ["sad", "melancholic"] },
   { id: "happy", label: "欢快", group: "mood", jamendoTags: ["happy", "fun"] },
   { id: "mysterious", label: "神秘", group: "mood", jamendoTags: ["mysterious", "dark"] },
-  { id: "warm", label: "温暖", group: "mood", jamendoTags: ["warm", "soft"] },
-  { id: "epic", label: "史诗感", group: "mood", jamendoTags: ["epic", "cinematic"] },
   { id: "classical", label: "古典", group: "style", jamendoTags: ["classical"] },
   { id: "jazz", label: "爵士", group: "style", jamendoTags: ["jazz"] },
   { id: "electronic", label: "电子", group: "style", jamendoTags: ["electronic"] },
   { id: "folk", label: "民谣", group: "style", jamendoTags: ["folk"] },
-  { id: "world", label: "世界音乐", group: "style", jamendoTags: ["world"] },
   { id: "ambient", label: "氛围", group: "style", jamendoTags: ["ambient"] },
   { id: "cinematic", label: "电影感", group: "style", jamendoTags: ["soundtrack", "cinematic"] },
   { id: "instrumental", label: "器乐", group: "timbre", vocalinstrumental: "instrumental" },
@@ -49,12 +49,10 @@ export const MUSIC_SEARCH_TAGS: MusicSearchTag[] = [
   { id: "piano", label: "钢琴", group: "timbre", jamendoTags: ["piano"] },
   { id: "strings", label: "弦乐", group: "timbre", jamendoTags: ["strings"] },
   { id: "orchestral", label: "管弦", group: "timbre", jamendoTags: ["orchestral"] },
-  { id: "percussion", label: "打击", group: "timbre", jamendoTags: ["percussion"] },
   { id: "slow", label: "慢速", group: "rhythm", speed: "low" },
   { id: "medium", label: "中速", group: "rhythm", speed: "medium" },
   { id: "fast", label: "快速", group: "rhythm", speed: "high" },
   { id: "groove", label: "律动明显", group: "rhythm", jamendoTags: ["groove"] },
-  { id: "flowing", label: "平稳流动", group: "rhythm", jamendoTags: ["flowing", "smooth"] },
 ];
 
 export const MUSIC_SEARCH_TAG_GROUPS: Array<{
@@ -70,6 +68,17 @@ export const MUSIC_SEARCH_TAG_GROUPS: Array<{
 export function getMusicSearchTags(tagIds: string[]): MusicSearchTag[] {
   const selected = new Set(tagIds);
   return MUSIC_SEARCH_TAGS.filter((tag) => selected.has(tag.id));
+}
+
+export function toggleMusicSearchTagSelection(current: string[], tagId: string): string[] {
+  const selectedTag = MUSIC_SEARCH_TAGS.find((tag) => tag.id === tagId);
+  if (!selectedTag) return current;
+  if (current.includes(tagId)) return current.filter((id) => id !== tagId);
+
+  const otherGroups = current.filter((id) =>
+    MUSIC_SEARCH_TAGS.find((tag) => tag.id === id)?.group !== selectedTag.group
+  );
+  return [...otherGroups, tagId];
 }
 
 export function isAllowedJamendoAudioUrl(value: string, expectedTrackId?: string): boolean {

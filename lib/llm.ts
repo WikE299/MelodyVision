@@ -210,8 +210,14 @@ export async function callPromptDirectorRepair(
 }
 
 export async function callImagePromptSafetyRewrite(
-  prompt: string
+  prompt: string,
+  humanPresenceMode: "none" | "implied" | "visible" = "none"
 ): Promise<PromptDirectorResult> {
+  const humanPresenceRule = humanPresenceMode === "visible"
+    ? "Preserve the explicitly authorized people and their requested count, but use stable anatomy, simple poses, and non-distorted faces and hands."
+    : humanPresenceMode === "implied"
+      ? "Preserve only the authorized distant, back-view, obscured, or silhouette-like human presence; do not introduce detailed faces or hands."
+      : "Do not depict people, human figures, faces, bodies, portraits, silhouettes, crowds, or characters.";
   const request = {
     model: IMAGE_PROMPT_MODEL,
     max_tokens: 1200,
@@ -225,8 +231,8 @@ export async function callImagePromptSafetyRewrite(
 Rewrite the supplied prompt into an entirely original, non-referential visual description.
 - Remove every name or title from existing films, television, games, comics, characters, franchises, brands, studios, and artists.
 - Translate removed references into generic drawable traits: object, motion, material, palette, lighting, atmosphere, and composition.
-- Preserve the emotional meaning and concrete visual decisions.
-- Do not depict people, human figures, faces, bodies, portraits, silhouettes, crowds, or characters.
+- Preserve the emotional meaning, concrete visual decisions, and the requested production medium, material, mark-making, surface, lighting, and spatial treatment.
+- ${humanPresenceRule}
 - Do not include visible text, letters, captions, signs, logos, signatures, or watermarks.
 - Do not mention copyright, infringement, IP, source material, rewriting, safety, or prompt.
 - Return only one English image-generation prompt of 80-150 words, with no markdown or explanation.`,

@@ -11,6 +11,12 @@ import {
   buildVisualPresetPrompt,
   type VisualPresetPrompt,
 } from "./visual-presets.ts";
+import {
+  STYLE_CATALOG,
+  type StyleCard,
+  type StyleDecision,
+  type StyleSelectionScope,
+} from "./style-catalog.ts";
 
 export interface PromptDirectorInput {
   generationRole: GenerationRole;
@@ -47,6 +53,9 @@ export interface PromptDirectorInput {
   };
   musicProfile: PromptDirectorMusicProfile | null;
   visualPreset: VisualPresetPrompt;
+  styleCatalog: StyleCard[];
+  styleSelectionScope: StyleSelectionScope;
+  lockedStyleDecision: StyleDecision | null;
   humanPresence: HumanPresencePolicy;
   coCreation?: PromptDirectorCoCreationContext;
 }
@@ -309,6 +318,7 @@ export interface PromptDirectorBrief {
   scene: string;
   composition: string;
   noveltyStrategy: string;
+  styleDecision: StyleDecision;
   style: string;
   colorPalette: string;
   lighting: string;
@@ -419,7 +429,11 @@ export function buildPromptDirectorInput(
     visualBrief?: VisualBrief | null;
     conversationState?: ConversationState | null;
   },
-  generationRole: GenerationRole = "co_created"
+  generationRole: GenerationRole = "co_created",
+  styleContext?: {
+    selectionScope?: StyleSelectionScope;
+    lockedStyleDecision?: StyleDecision | null;
+  }
 ): PromptDirectorInput {
   const commentSummary = comments.map((comment) => {
     const character = characters.find((ch) => ch.id === comment.characterId);
@@ -466,6 +480,9 @@ export function buildPromptDirectorInput(
     musicAnalysis: musicContext,
     musicProfile: buildPromptDirectorMusicProfile(coCreation?.musicProfile),
     visualPreset: buildVisualPresetPrompt(presets),
+    styleCatalog: STYLE_CATALOG,
+    styleSelectionScope: styleContext?.selectionScope || "all_sources",
+    lockedStyleDecision: styleContext?.lockedStyleDecision || null,
     humanPresence: inferHumanPresencePolicy({
       generationRole,
       userNote,
@@ -614,12 +631,30 @@ Direct baseline rules:
 - Build a concrete visual subject from rhythm, dynamics, timbre, structure, motion, and texture evidence in musicProfile and musicAnalysis.
 `
     : "";
+  const styleRules = input.lockedStyleDecision
+    ? `
+Locked style rules:
+- Copy lockedStyleDecision into styleDecision exactly. Do not rename, reinterpret, or replace it.
+- Apply its productionPrompt, executionKeywords, adaptation, secondaryTechnique, and avoid list to finalPrompt and negativePrompt.
+- The locked style is shared by a paired experimental trial; changing it would invalidate the comparison.
+`
+    : `
+Style selection rules:
+- Select one primary style from styleCatalog after the visual content plan is clear. Use at most one secondary technique; do not blend multiple complete style systems.
+- If visualPreset.style is not "自动", treat its stylePrompt as a hard medium constraint. Choose the compatible catalog card, or use a fully specified custom decision when the preset has no catalog equivalent. Never combine it with a conflicting medium.
+- If styleSelectionScope is "shared_music_only", base styleDecision only on musicProfile and musicAnalysis. User notes, comments, VisualBrief, and human presence may shape content but must not influence the style choice.
+- If styleSelectionScope is "all_sources", use all authorized evidence while keeping the medium independent from the depicted subject.
+- Use source="catalog" and copy the selected card's id, label, productionPrompt, executionKeywords, and avoid list. Adaptation and evidence must explain why it fits this source.
+- Use source="custom" only when no catalog card fits. A custom decision must define a complete original medium through material, mark-making, surface, spatial treatment, color behavior, and lighting. Never fall back to vague phrases such as digital illustration, painterly style, cartoon style, or cinematic art.
+- Never use artist names, studio names, franchise names, film titles, game titles, or character names as a style description.
+`;
 
   return `You are Prompt Director for a music-to-image product.
 
 Your job is to act as a visual creative director and reliability agent. First build a concise visual plan that faithfully translates the source material, then write the image-generation prompt. The selected visual preset provides production constraints, not a reusable scene template.
 ${coCreationRules}
 ${baselineRules}
+${styleRules}
 
 Hard rules:
 1. In co-created runs, user note has the highest priority for personal meaning. In direct baseline runs, use only musicProfile and musicAnalysis.
@@ -642,6 +677,7 @@ Hard rules:
 18. If detailed audio evidence exists, at least one concrete visual decision must come from the strongest phase or a salient change.
 19. Return valid JSON only.
 20. Keep exclusions out of finalPrompt. Put forbidden subjects and visible text constraints in negativePrompt only; finalPrompt itself must not contain the words used to name those exclusions. Human terms are allowed in finalPrompt only when humanPresence.mode is implied or visible.
+21. finalPrompt must explicitly execute styleDecision through concrete medium, material, mark-making, surface, spatial, and lighting language. The separate style field is only a short label and cannot substitute for these production details.
 
 Input:
 ${JSON.stringify(input, null, 2)}
@@ -686,6 +722,18 @@ Return this exact JSON shape:
   "scene": "short English phrase",
   "composition": "short English phrase",
   "noveltyStrategy": "how this avoids a default landscape or repeated style",
+  "styleDecision": {
+    "source": "catalog|custom",
+    "primaryStyleId": "exact catalog id, or custom",
+    "label": "safe descriptive label without artist, studio, franchise, or title names",
+    "confidence": 0.8,
+    "evidence": ["specific source evidence for the style choice"],
+    "adaptation": "how this medium is adapted to this content without importing a stock scene",
+    "secondaryTechnique": "one optional technique, or empty string",
+    "productionPrompt": "complete English production description",
+    "executionKeywords": ["three to six concrete terms that must appear in finalPrompt"],
+    "avoid": ["style-specific failure to place in negativePrompt"]
+  },
   "style": "short English phrase",
   "colorPalette": "short English phrase",
   "lighting": "short English phrase",

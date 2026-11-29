@@ -75,6 +75,7 @@ test("legacy study databases migrate to the within-subject crossover schema", as
     assert.equal(trialColumns.some((column) => column.name === "study_session_id"), true);
     assert.equal(trialColumns.some((column) => column.name === "period"), true);
     assert.equal(trialColumns.some((column) => column.name === "stimulus_id"), true);
+    assert.equal(trialColumns.some((column) => column.name === "style_decision_json"), true);
     assert.equal(evaluationColumns.some((column) => column.name === "immersion_score"), true);
     assert.equal(evaluationColumns.some((column) => column.name === "satisfaction_score"), true);
     assert.equal(migratedTrial.protocol_version, "v2-13-blind-comparison");

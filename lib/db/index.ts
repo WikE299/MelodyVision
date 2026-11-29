@@ -226,6 +226,7 @@ async function createSQLiteDatabase(): Promise<MelodyDatabase> {
       music_profile_id TEXT NOT NULL,
       co_created_run_id TEXT,
       baseline_run_id TEXT,
+      style_decision_json TEXT NOT NULL DEFAULT 'null',
       protocol_version TEXT NOT NULL DEFAULT 'v2-14-labeled-comparison',
       comparison_order TEXT NOT NULL,
       status TEXT NOT NULL,
@@ -493,6 +494,7 @@ async function createSQLiteDatabase(): Promise<MelodyDatabase> {
   ensureColumn(database, "study_trials", "study_session_id", "TEXT");
   ensureColumn(database, "study_trials", "period", "INTEGER");
   ensureColumn(database, "study_trials", "stimulus_id", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(database, "study_trials", "style_decision_json", "TEXT NOT NULL DEFAULT 'null'");
   ensureColumn(database, "study_sessions", "stimulus_x_json", "TEXT NOT NULL DEFAULT 'null'");
   ensureColumn(database, "study_sessions", "stimulus_y_json", "TEXT NOT NULL DEFAULT 'null'");
   ensureColumn(database, "artwork_evaluations", "immersion_score", "INTEGER");

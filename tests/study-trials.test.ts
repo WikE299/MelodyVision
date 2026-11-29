@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { CURRENT_STUDY_PROTOCOL_VERSION } from "../lib/contracts/study-trial.ts";
+import { createCatalogStyleDecision, STYLE_CATALOG } from "../lib/prompts/style-catalog.ts";
 
 test("study trial persistence keeps one idempotent baseline and paired run metadata", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "melodyvision-study-"));
@@ -20,6 +21,18 @@ test("study trial persistence keeps one idempotent baseline and paired run metad
       assignmentMethod: "demo_choice",
       musicProfileId: "music-1",
     });
+    const styleDecision = createCatalogStyleDecision(STYLE_CATALOG[2], ["A dense, weighty musical texture."]);
+    const lockedStyle = await trials.setStudyTrialStyleDecision(trial.id, styleDecision);
+    assert.deepEqual(lockedStyle, styleDecision);
+    assert.deepEqual(await trials.getStudyTrialStyleDecision(trial.id), styleDecision);
+    assert.deepEqual(await trials.setStudyTrialStyleDecision(trial.id, styleDecision), styleDecision);
+    await assert.rejects(
+      trials.setStudyTrialStyleDecision(
+        trial.id,
+        createCatalogStyleDecision(STYLE_CATALOG[0], ["A conflicting style choice."])
+      ),
+      /already locked/
+    );
 
     const recovered = await trials.recoverStudyTrial({
       id: "recovered-trial",
@@ -175,6 +188,10 @@ test("study trial persistence keeps one idempotent baseline and paired run metad
     assert.equal(exported.manipulationChecks.length, 1);
     assert.equal(exported.trials.length, 14);
     assert.equal(exported.trials.some((item) => item.id === "recovered-trial"), true);
+    assert.equal(
+      JSON.parse(String(exported.trials.find((item) => item.id === trial.id)?.style_decision_json)).primaryStyleId,
+      styleDecision.primaryStyleId
+    );
     assert.equal(exported.runs.filter((run) => run.trial_id === trial.id).length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });

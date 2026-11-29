@@ -24,6 +24,11 @@ import {
 } from "@/lib/llm";
 import { characters } from "@/lib/characters";
 import { buildVisualPresetPrompt } from "@/lib/prompts/visual-presets";
+import {
+  selectFallbackStyleDecision,
+  validateStyleExecution,
+  type StyleDecision,
+} from "@/lib/prompts/style-catalog";
 import { insertGenerationRun } from "@/lib/db/generation-runs";
 import {
   isGenerationRole,
@@ -41,6 +46,8 @@ import {
   consumeBaselineJobLease,
   failBaselineJob,
   getStudyTrial,
+  getStudyTrialStyleDecision,
+  setStudyTrialStyleDecision,
   updateStudyTrial,
 } from "@/lib/db/study-trials";
 import { usesSupabaseDatabase } from "@/lib/db";
@@ -240,8 +247,15 @@ function buildFallbackImagePrompt(
   presets: { style?: string; mood?: string; tone?: string },
   userNote?: string,
   musicAnalysis?: Record<string, unknown>,
-  directorInput?: PromptDirectorInput
+  directorInput?: PromptDirectorInput,
+  resolvedStyleDecision?: StyleDecision
 ): string {
+  const styleDecision = resolvedStyleDecision || directorInput?.lockedStyleDecision || selectFallbackStyleDecision({
+    musicProfile: directorInput?.musicProfile,
+    musicAnalysis: directorInput?.musicAnalysis || musicAnalysis,
+    comments: directorInput?.styleSelectionScope === "shared_music_only" ? [] : comments,
+    userNote: directorInput?.styleSelectionScope === "shared_music_only" ? "" : userNote,
+  });
   const sourceFragments = [...comments]
     .sort((a, b) => b.weight - a.weight)
     .map((comment) => comment.text.trim())
@@ -286,11 +300,25 @@ function buildFallbackImagePrompt(
     userNote ? `Preserve this personal memory as the emotional core: ${userNote}.` : "",
     musicContext ? `Reflect these audio traits through composition and lighting: ${musicContext}.` : "",
     directorInput ? buildHumanPresenceInstruction(directorInput.humanPresence) : "",
+    `Execute this visual medium explicitly: ${styleDecision.productionPrompt}`,
+    styleDecision.adaptation ? `Adaptation: ${styleDecision.adaptation}` : "",
+    styleDecision.secondaryTechnique ? `Secondary technique: ${styleDecision.secondaryTechnique}` : "",
     "Compose a concrete image with a clear subject, foreground, background, color, light, texture, and emotional tension.",
     "No text, no watermark, no logo.",
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+function appendStyleNegativeConstraints(
+  negativePrompt: string,
+  styleDecision: StyleDecision
+): string {
+  return [...negativePrompt.split(","), ...styleDecision.avoid]
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .filter((value, index, list) => list.indexOf(value) === index)
+    .join(", ");
 }
 
 function appendCoCreationConstraints(
@@ -626,6 +654,13 @@ function validatePromptDirectorBrief(
     }
   }
 
+  errors.push(...validateStyleExecution({
+    decision: brief.styleDecision,
+    finalPrompt: brief.finalPrompt || "",
+    negativePrompt: brief.negativePrompt || "",
+    lockedDecision: input.lockedStyleDecision,
+  }));
+
   if (!hasStringItems(brief.visualKeywords)) {
     errors.push("visualKeywords must contain at least one item");
   }
@@ -935,7 +970,12 @@ async function generateImageWithDashScope(prompt: string, negativePrompt?: strin
   };
 }
 
-async function generateImageWithRetry(prompt: string, negativePrompt?: string) {
+async function generateImageWithRetry(
+  prompt: string,
+  negativePrompt?: string,
+  styleDecision?: StyleDecision,
+  humanPresencePolicy?: HumanPresencePolicy
+) {
   let lastError: unknown;
   let currentPrompt = sanitizeImagePromptForProvider(prompt);
   let safetyRewrite: PromptDirectorResult | null = null;
@@ -967,14 +1007,21 @@ async function generateImageWithRetry(prompt: string, negativePrompt?: string) {
 
       if (attempt < 2 && isIpInfringementError(error)) {
         try {
-          safetyRewrite = await callImagePromptSafetyRewrite(currentPrompt);
+          safetyRewrite = await callImagePromptSafetyRewrite(
+            currentPrompt,
+            humanPresencePolicy?.mode || "none"
+          );
           const rewrittenPrompt = sanitizeImagePromptForProvider(
             cleanImagePrompt(safetyRewrite.content)
           );
           if (!rewrittenPrompt) {
             throw new Error("Image prompt safety rewrite returned empty content");
           }
-          currentPrompt = appendLandscapeFormatConstraint(rewrittenPrompt);
+          currentPrompt = appendLandscapeFormatConstraint(
+            styleDecision
+              ? `${rewrittenPrompt} Preserve this exact production medium: ${styleDecision.productionPrompt}`
+              : rewrittenPrompt
+          );
           continue;
         } catch (rewriteError) {
           throw new ImageGenerationPipelineError(
@@ -1125,9 +1172,15 @@ async function inspectGeneratedHumanImage(
 async function generateImageWithHumanQualityControl(
   prompt: string,
   negativePrompt: string,
-  policy: HumanPresencePolicy
+  policy: HumanPresencePolicy,
+  styleDecision?: StyleDecision
 ) {
-  const initial = await generateImageWithRetry(prompt, negativePrompt);
+  const initial = await generateImageWithRetry(
+    prompt,
+    negativePrompt,
+    styleDecision,
+    policy
+  );
   const qualityControl: HumanImageQualityControl = {
     policy,
     regenerated: false,
@@ -1156,7 +1209,9 @@ async function generateImageWithHumanQualityControl(
     "Correct the human anatomy and preserve the exact requested people count. Use a calmer, more stable pose, keep hands visually simple, and move the camera slightly farther away without changing the scene, palette, or emotional meaning.";
   const repaired = await generateImageWithRetry(
     `${prompt} Human-figure quality correction: ${repairConstraint}`,
-    negativePrompt
+    negativePrompt,
+    styleDecision,
+    policy
   );
   qualityControl.regenerated = true;
   qualityControl.reviews.push(
@@ -1281,6 +1336,7 @@ export async function POST(request: NextRequest) {
     let conversationState: ConversationState | null = null;
     let visualBrief: VisualBrief | null = null;
     let musicProfile: MusicProfile | null = null;
+    let lockedStyleDecision: StyleDecision | null = null;
 
     if (generationRole === "direct_baseline") {
       if (!trialId) return Response.json({ error: "Direct baseline requires trialId" }, { status: 400 });
@@ -1289,6 +1345,7 @@ export async function POST(request: NextRequest) {
       }
       const trial = await getStudyTrial(trialId);
       if (!trial) return Response.json({ error: "Trial not found" }, { status: 404 });
+      lockedStyleDecision = await getStudyTrialStyleDecision(trialId);
       condition = trial.condition;
       musicProfile = parseMusicProfile(body.musicProfile);
       if (!musicProfile || musicProfile.id !== trial.musicProfileId) {
@@ -1338,6 +1395,7 @@ export async function POST(request: NextRequest) {
           primaryCoCreatedTrialId = trialId;
           await updateStudyTrial({ id: trialId, status: "generating" });
         }
+        lockedStyleDecision = await getStudyTrialStyleDecision(trialId);
       }
 
       selectedCharacters = [...conversationState.selectedMusicianIds];
@@ -1504,7 +1562,11 @@ export async function POST(request: NextRequest) {
       effectiveUserNote,
       musicAnalysis,
       { musicProfile, visualBrief, conversationState },
-      generationRole
+      generationRole,
+      {
+        selectionScope: trialId ? "shared_music_only" : "all_sources",
+        lockedStyleDecision,
+      }
     );
     const promptDirectorInstruction = buildPromptDirectorInstruction(promptDirectorInput);
 
@@ -1528,13 +1590,27 @@ export async function POST(request: NextRequest) {
     }
 
     const promptBrief = finalDirectorStep.validation.ok ? finalDirectorStep.parsed : null;
+    const resolvedStyleDecision = promptBrief?.styleDecision || lockedStyleDecision || selectFallbackStyleDecision({
+      musicProfile: promptDirectorInput.musicProfile,
+      musicAnalysis: promptDirectorInput.musicAnalysis,
+    });
+    if (trialId && !lockedStyleDecision) {
+      lockedStyleDecision = await setStudyTrialStyleDecision(trialId, resolvedStyleDecision);
+    }
     const cleanedPrompt = cleanImagePrompt(promptBrief?.finalPrompt || "");
     if (!cleanedPrompt) {
       promptSource = "deterministic-fallback";
     }
     const directorImagePrompt =
       cleanedPrompt ||
-      buildFallbackImagePrompt(normalizedComments, presets || {}, effectiveUserNote, musicAnalysis, promptDirectorInput);
+      buildFallbackImagePrompt(
+        normalizedComments,
+        presets || {},
+        effectiveUserNote,
+        musicAnalysis,
+        promptDirectorInput,
+        resolvedStyleDecision
+      );
     const preparedImagePrompt = appendLandscapeFormatConstraint(
       appendCoCreationConstraints(
         appendVisualPresetPrompt(directorImagePrompt, presets || {}),
@@ -1543,9 +1619,12 @@ export async function POST(request: NextRequest) {
       )
     );
     const negativePrompt = appendHumanPresenceNegativeConstraints(
-      appendVisualBriefNegativeConstraints(
-        promptBrief?.negativePrompt || buildHumanPresenceNegativePrompt(promptDirectorInput.humanPresence),
-        promptDirectorInput
+      appendStyleNegativeConstraints(
+        appendVisualBriefNegativeConstraints(
+          promptBrief?.negativePrompt || buildHumanPresenceNegativePrompt(promptDirectorInput.humanPresence),
+          promptDirectorInput
+        ),
+        resolvedStyleDecision
       ),
       promptDirectorInput.humanPresence
     );
@@ -1554,7 +1633,8 @@ export async function POST(request: NextRequest) {
     const imageAttempt = await generateImageWithHumanQualityControl(
       preparedImagePrompt,
       negativePrompt,
-      promptDirectorInput.humanPresence
+      promptDirectorInput.humanPresence,
+      resolvedStyleDecision
     );
     const imagePrompt = imageAttempt.finalPrompt;
     const imageResult = imageAttempt.result;
@@ -1593,6 +1673,7 @@ export async function POST(request: NextRequest) {
           final: finalDirectorStep,
         },
         directorImagePrompt,
+        styleDecision: resolvedStyleDecision,
         visualPresetPrompt: promptDirectorInput.visualPreset,
         preparedImagePrompt,
         finalImagePrompt: imagePrompt,
@@ -1665,6 +1746,7 @@ export async function POST(request: NextRequest) {
       prompt: imagePrompt,
       negativePrompt,
       promptSource,
+      styleDecision: resolvedStyleDecision,
       promptDirector: {
         source: promptSource,
         result: promptBrief,

@@ -31,14 +31,22 @@ async function getTrack(id: string) {
     audiodlformat: "mp31",
     limit: "1",
   });
-  const res = await fetch(`${JAMENDO_TRACKS_URL}?${params.toString()}`, {
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) return null;
-  const data = (await res.json()) as JamendoResponse;
-  return data.results?.[0] || null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const res = await fetch(`${JAMENDO_TRACKS_URL}?${params.toString()}`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as JamendoResponse;
+      const track = data.results?.[0];
+      if (track?.audiodownload) return track;
+    }
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+    }
+  }
+  return null;
 }
 
 export async function GET(request: Request) {

@@ -12,6 +12,11 @@ import type {
   StudyTrial,
   StudyTrialStatus,
 } from "../contracts/study-trial.ts";
+import {
+  isStyleDecision,
+  styleDecisionsEqual,
+  type StyleDecision,
+} from "../prompts/style-catalog.ts";
 import { getDatabase } from "./index.ts";
 
 interface StudyTrialRow {
@@ -184,6 +189,58 @@ export async function getStudyTrial(id: string): Promise<StudyTrial | null> {
   const database = await getDatabase();
   const row = (await database.prepare("SELECT * FROM study_trials WHERE id = ?").all(id))[0] as unknown as StudyTrialRow | undefined;
   return row ? rowToTrial(row) : null;
+}
+
+function parseStoredStyleDecision(value: unknown): StyleDecision | null {
+  if (value === null || value === undefined || value === "null" || value === "") return null;
+  const parsed = typeof value === "string" ? JSON.parse(value) : value;
+  if (!isStyleDecision(parsed)) {
+    throw new Error("Study trial contains an invalid locked style decision");
+  }
+  return parsed;
+}
+
+async function readStudyTrialStyleDecision(
+  database: Awaited<ReturnType<typeof getDatabase>>,
+  id: string,
+  lock = false
+): Promise<StyleDecision | null> {
+  const suffix = lock && database.provider === "supabase" ? " FOR UPDATE" : "";
+  const row = (await database.prepare(
+    `SELECT style_decision_json FROM study_trials WHERE id = ?${suffix}`
+  ).all(id))[0];
+  if (!row) return null;
+  return parseStoredStyleDecision(row.style_decision_json);
+}
+
+export async function getStudyTrialStyleDecision(id: string): Promise<StyleDecision | null> {
+  const database = await getDatabase();
+  return readStudyTrialStyleDecision(database, id);
+}
+
+export async function setStudyTrialStyleDecision(
+  id: string,
+  decision: StyleDecision
+): Promise<StyleDecision> {
+  if (!isStyleDecision(decision)) throw new Error("Cannot lock an invalid style decision");
+  const database = await getDatabase();
+  return database.transaction(async (transaction) => {
+    const existing = await readStudyTrialStyleDecision(transaction, id, true);
+    if (existing) {
+      if (!styleDecisionsEqual(existing, decision)) {
+        throw new Error("Study trial style is already locked to a different decision");
+      }
+      return existing;
+    }
+    const serialized = JSON.stringify(decision);
+    const updateSql = transaction.provider === "supabase"
+      ? "UPDATE study_trials SET style_decision_json = ?::jsonb, updated_at = ? WHERE id = ?"
+      : "UPDATE study_trials SET style_decision_json = ?, updated_at = ? WHERE id = ?";
+    await transaction.prepare(updateSql).run(serialized, new Date().toISOString(), id);
+    const locked = await readStudyTrialStyleDecision(transaction, id);
+    if (!locked) throw new Error("Study trial not found while locking style decision");
+    return locked;
+  });
 }
 
 export async function getStudyTrialBySessionPeriod(

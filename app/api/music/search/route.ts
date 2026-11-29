@@ -3,6 +3,8 @@ import { getMusicSearchTags, type ExternalMusicResult } from "@/lib/audio/extern
 export const runtime = "nodejs";
 
 const JAMENDO_TRACKS_URL = "https://api.jamendo.com/v3.0/tracks/";
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+const searchCache = new Map<string, { expiresAt: number; results: ExternalMusicResult[] }>();
 
 interface JamendoTrack {
   id?: string;
@@ -55,7 +57,7 @@ function buildJamendoParams(request: Request) {
   const params = new URLSearchParams({
     client_id: getJamendoClientId(),
     format: "json",
-    limit: "10",
+    limit: "50",
     include: "licenses musicinfo",
     audioformat: "mp31",
     audiodlformat: "mp31",
@@ -112,33 +114,52 @@ export async function GET(request: Request) {
   }
 
   const params = buildJamendoParams(request);
-  let res: Response;
-  try {
-    res = await fetch(`${JAMENDO_TRACKS_URL}?${params.toString()}`, {
-      headers: {
-        Accept: "application/json",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? `Jamendo search failed: ${error.message}` : "Jamendo search failed", results: [] },
-      { status: 502 }
-    );
+  const requestUrl = new URL(request.url);
+  const cacheKey = `${requestUrl.searchParams.get("q")?.trim() || ""}|${requestUrl.searchParams.get("tags") || ""}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Response.json({ provider: "jamendo", results: cached.results });
+  }
+  if (cached) searchCache.delete(cacheKey);
+
+  let data: JamendoResponse | null = null;
+  let emptyData: JamendoResponse | null = null;
+  let lastError = "Jamendo search failed";
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      const response = await fetch(`${JAMENDO_TRACKS_URL}?${params.toString()}`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (response.ok) {
+        const candidate = (await response.json()) as JamendoResponse;
+        if (!candidate.headers?.status || candidate.headers.status === "success") {
+          if ((candidate.results || []).length > 0) {
+            data = candidate;
+            break;
+          }
+          emptyData = candidate;
+          lastError = "Jamendo temporarily returned no matching tracks";
+        } else {
+          lastError = candidate.headers.error_message || lastError;
+        }
+      } else {
+        lastError = `Jamendo search failed with ${response.status}`;
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? `Jamendo search failed: ${error.message}` : lastError;
+    }
+    if (attempt < 5) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 200));
+    }
   }
 
-  if (!res.ok) {
-    return Response.json(
-      { error: `Jamendo search failed with ${res.status}`, results: [] },
-      { status: 502 }
-    );
-  }
+  data ||= emptyData;
 
-  const data = (await res.json()) as JamendoResponse;
-  if (data.headers?.status && data.headers.status !== "success") {
+  if (!data) {
     return Response.json(
-      { error: data.headers.error_message || "Jamendo search failed", results: [] },
+      { error: lastError, results: [] },
       { status: 502 }
     );
   }
@@ -146,7 +167,15 @@ export async function GET(request: Request) {
   const results = (data.results || [])
     .map(mapTrack)
     .filter((item): item is ExternalMusicResult => Boolean(item))
-    .filter((item) => item.downloadable);
+    .filter((item) => item.downloadable)
+    .slice(0, 10);
+
+  if (results.length > 0) {
+    searchCache.set(cacheKey, {
+      expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+      results,
+    });
+  }
 
   return Response.json({ provider: "jamendo", results });
 }
