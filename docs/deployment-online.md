@@ -114,6 +114,11 @@ feedback, experiment export, and a cold Python Function invocation.
 
 ## GitHub Release Flow
 
+The operational commands and release modes are documented in
+[release-runbook.md](./release-runbook.md). Use those commands for normal
+releases so validation, PR reuse, deployment waiting, and reporting remain
+consistent.
+
 Normal production changes use:
 
 ```text

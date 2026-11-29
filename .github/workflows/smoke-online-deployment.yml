@@ -7,6 +7,11 @@ on:
         description: Public MelodyVision URL
         required: false
         default: https://melodyvision-five.vercel.app
+      full_audio:
+        description: Run the upload and real-audio analysis smoke path
+        required: false
+        type: boolean
+        default: false
   deployment_status:
 
 permissions:
@@ -33,10 +38,38 @@ jobs:
       DEPLOYMENT_SHA: ${{ github.event_name == 'deployment_status' && github.event.deployment.sha || github.sha }}
 
     steps:
-      - name: Checkout test audio
+      - name: Checkout deployment commit
         uses: actions/checkout@v5
+        with:
+          ref: ${{ env.DEPLOYMENT_SHA }}
+          fetch-depth: 2
+
+      - name: Classify smoke scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          audio_smoke="false"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.full_audio }}" == "true" ]]; then
+            audio_smoke="true"
+          elif git rev-parse HEAD^ >/dev/null 2>&1; then
+            node scripts/classify-release.mjs \
+              --base "HEAD^" \
+              --two-dot \
+              --github-output "$RUNNER_TEMP/release-scope.txt" >/dev/null
+            audio_smoke="$(grep '^audio_smoke=' "$RUNNER_TEMP/release-scope.txt" | cut -d= -f2)"
+          fi
+          echo "audio_smoke=$audio_smoke" >> "$GITHUB_OUTPUT"
+
+      - name: Check public homepage
+        shell: bash
+        run: |
+          set -euo pipefail
+          page="$(curl --fail --silent --show-error --retry 2 --retry-delay 3 --max-time 60 "$BASE_URL/")"
+          grep -q 'MelodyVision' <<<"$page"
 
       - name: Check Python audio service
+        if: steps.scope.outputs.audio_smoke == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -52,6 +85,7 @@ jobs:
           ' <<<"$health"
 
       - name: Check browser uses the Vercel analyzer
+        if: steps.scope.outputs.audio_smoke == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -72,6 +106,7 @@ jobs:
           jq -e '.status == "ok" and .signalAnalyzerWarmed == true' <<<"$warmup"
 
       - name: Upload and analyze a real audio clip
+        if: steps.scope.outputs.audio_smoke == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -150,4 +185,5 @@ jobs:
             echo "- Deployment URL: $DEPLOYMENT_URL"
             echo "- Commit: \`$DEPLOYMENT_SHA\`"
             echo "- Trigger: \`${{ github.event_name }}\`"
+            echo "- Real audio smoke: \`${{ steps.scope.outputs.audio_smoke }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -50,6 +50,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local release state and compact command logs
+/.release/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
