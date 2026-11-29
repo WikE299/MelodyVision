@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  buildJamendoSearchParams,
+  getJamendoChartTags,
   isAllowedJamendoAudioUrl,
-  mapJamendoTracks,
+  searchJamendoCatalog,
   toggleMusicSearchTagSelection,
 } from "../lib/audio/external-music.ts";
 
@@ -39,30 +39,48 @@ test("music search keeps at most one selected tag per group", () => {
   assert.deepEqual(toggleMusicSearchTagSelection(["sad", "jazz"], "sad"), ["jazz"]);
 });
 
-test("Jamendo browser fallback reuses server filters and mapping", () => {
-  const params = buildJamendoSearchParams({
-    clientId: "public-client",
-    tagIds: ["calm", "classical", "instrumental", "slow"],
-  });
-  assert.equal(params.get("client_id"), "public-client");
-  assert.match(params.get("fuzzytags") || "", /calm/);
-  assert.match(params.get("fuzzytags") || "", /classical/);
-  assert.equal(params.get("vocalinstrumental"), "instrumental");
-  assert.equal(params.get("speed"), "low");
+test("Jamendo chart tags favor style while preserving a second cue", () => {
+  assert.deepEqual(
+    getJamendoChartTags(["calm", "classical", "instrumental", "slow"]),
+    ["classical", "chillout"]
+  );
+  assert.deepEqual(getJamendoChartTags(["groove"]), ["funk"]);
+});
 
-  const [track] = mapJamendoTracks({
-    results: [{
-      id: "123",
-      name: "Test Track",
-      artist_name: "Test Artist",
-      duration: 45,
-      audio: "https://prod-1.storage.jamendo.com/?trackid=123&format=mp31",
-      audiodownload: "https://prod-1.storage.jamendo.com/download/track/123/mp31/",
-      audiodownload_allowed: true,
-      musicinfo: { tags: { genres: ["classical"], instruments: ["piano"] } },
-    }],
+test("Jamendo chart search hydrates downloadable tracks", async () => {
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("charts/track")) {
+      return Response.json({ headers: { status: "success" }, results: [{ id: 123 }] });
+    }
+    assert.equal(url.searchParams.get("track_id"), "123");
+    return Response.json({
+      headers: { status: "success" },
+      results: [{
+        id: "album-1",
+        name: "Test Album",
+        artist_name: "Test Artist",
+        image: "https://usercontent.jamendo.com/test.jpg",
+        tracks: [{
+          id: "123",
+          name: "Test Track",
+          duration: "45",
+          audio: "https://prod-1.storage.jamendo.com/?trackid=123&format=mp31",
+          audiodownload: "https://prod-1.storage.jamendo.com/download/track/123/mp31/",
+          audiodownload_allowed: true,
+          license_ccurl: "https://creativecommons.org/licenses/by/4.0/",
+        }],
+      }],
+    });
+  };
+
+  const [track] = await searchJamendoCatalog({
+    clientId: "public-client",
+    tagIds: ["calm"],
+    fetcher,
   });
   assert.equal(track.title, "Test Track");
+  assert.equal(track.artist, "Test Artist");
   assert.equal(track.downloadable, true);
-  assert.deepEqual(track.tags, ["classical", "piano"]);
+  assert.deepEqual(track.tags, ["chillout"]);
 });
