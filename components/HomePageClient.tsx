@@ -7,11 +7,15 @@ import AudioUploader from "@/components/AudioUploader";
 import FlowHeader from "@/components/FlowHeader";
 import { audioCatalog, getAudioPlaybackUrl, type AudioCatalogItem } from "@/lib/audio/catalog";
 import {
+  buildJamendoSearchParams,
   getExternalMusicPlaybackUrl,
+  JAMENDO_TRACKS_URL,
+  mapJamendoTracks,
   MUSIC_SEARCH_TAG_GROUPS,
   MUSIC_SEARCH_TAGS,
   toggleMusicSearchTagSelection,
   type ExternalMusicResult,
+  type JamendoResponse,
 } from "@/lib/audio/external-music";
 import { analyzeAudioFile } from "@/lib/audio/web-analyzer";
 import {
@@ -922,12 +926,34 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       const res = await fetch(`/api/music/search?${params.toString()}`, {
         signal: controller.signal,
       });
-      const data = await res.json();
+      const data = await res.json() as {
+        error?: string;
+        clientId?: string;
+        results?: ExternalMusicResult[];
+      };
       if (!res.ok) {
         throw new Error(data.error || copy.searchFailed);
       }
 
-      setExternalResults(Array.isArray(data.results) ? data.results : []);
+      let results = Array.isArray(data.results) ? data.results : [];
+      if (results.length === 0 && data.clientId) {
+        const directParams = buildJamendoSearchParams({ clientId: data.clientId, tagIds });
+        const directResponse = await fetch(`${JAMENDO_TRACKS_URL}?${directParams.toString()}`, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!directResponse.ok) throw new Error(copy.searchFailed);
+        const directData = await directResponse.json() as JamendoResponse;
+        if (directData.headers?.status && directData.headers.status !== "success") {
+          throw new Error(directData.headers.error_message || copy.searchFailed);
+        }
+        results = mapJamendoTracks(directData)
+          .filter((item) => item.downloadable)
+          .slice(0, 10);
+      }
+
+      setExternalResults(results);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       console.error("Music search failed:", err);
