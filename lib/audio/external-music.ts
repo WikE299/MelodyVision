@@ -1,4 +1,5 @@
 export type ExternalMusicProvider = "jamendo";
+export const JAMENDO_TRACKS_URL = "https://api.jamendo.com/v3.0/tracks/";
 
 export interface ExternalMusicResult {
   id: string;
@@ -14,6 +15,37 @@ export interface ExternalMusicResult {
   artworkUrl?: string;
   previewUrl: string;
   downloadable: boolean;
+}
+
+export interface JamendoTrack {
+  id?: string;
+  name?: string;
+  duration?: number;
+  artist_name?: string;
+  album_name?: string;
+  license_ccurl?: string;
+  audio?: string;
+  audiodownload?: string;
+  audiodownload_allowed?: boolean;
+  shareurl?: string;
+  album_image?: string;
+  image?: string;
+  musicinfo?: {
+    tags?: {
+      genres?: string[];
+      instruments?: string[];
+      vartags?: string[];
+    };
+  };
+}
+
+export interface JamendoResponse {
+  headers?: {
+    status?: string;
+    code?: number;
+    error_message?: string;
+  };
+  results?: JamendoTrack[];
 }
 
 export function getExternalMusicPlaybackUrl(trackId: string, sourceUrl?: string): string {
@@ -68,6 +100,71 @@ export const MUSIC_SEARCH_TAG_GROUPS: Array<{
 export function getMusicSearchTags(tagIds: string[]): MusicSearchTag[] {
   const selected = new Set(tagIds);
   return MUSIC_SEARCH_TAGS.filter((tag) => selected.has(tag.id));
+}
+
+function unique(values: string[]) {
+  return Array.from(new Set(values.filter(Boolean)));
+}
+
+export function buildJamendoSearchParams({
+  clientId,
+  tagIds,
+  query = "",
+}: {
+  clientId: string;
+  tagIds: string[];
+  query?: string;
+}) {
+  const selectedTags = getMusicSearchTags(tagIds);
+  const fuzzyTags = unique(selectedTags.flatMap((tag) => tag.jamendoTags || []));
+  const speeds = unique(selectedTags.map((tag) => tag.speed || ""));
+  const vocalModes = unique(selectedTags.map((tag) => tag.vocalinstrumental || ""));
+  const normalizedQuery = query.trim();
+  const params = new URLSearchParams({
+    client_id: clientId,
+    format: "json",
+    limit: "50",
+    include: "licenses musicinfo",
+    audioformat: "mp31",
+    audiodlformat: "mp31",
+    imagesize: "200",
+    groupby: "artist_id",
+    durationbetween: "20_420",
+  });
+
+  if (normalizedQuery) params.set("search", normalizedQuery);
+  if (fuzzyTags.length > 0) params.set("fuzzytags", fuzzyTags.join(" "));
+  if (speeds.length > 0) params.set("speed", speeds.join(" "));
+  if (vocalModes.length === 1) params.set("vocalinstrumental", vocalModes[0]);
+  if (!normalizedQuery && fuzzyTags.length === 0) params.set("featured", "1");
+  return params;
+}
+
+export function mapJamendoTracks(data: JamendoResponse): ExternalMusicResult[] {
+  return (data.results || []).flatMap((track) => {
+    if (!track.id || !track.name || !track.artist_name || !track.audio) return [];
+    const tags = unique([
+      ...(track.musicinfo?.tags?.genres || []),
+      ...(track.musicinfo?.tags?.instruments || []),
+      ...(track.musicinfo?.tags?.vartags || []),
+    ]).slice(0, 8);
+
+    return [{
+      id: track.id,
+      provider: "jamendo" as const,
+      title: track.name,
+      artist: track.artist_name,
+      album: track.album_name || undefined,
+      durationSeconds: Number(track.duration || 0),
+      tags,
+      license: track.license_ccurl ? "Creative Commons" : "Jamendo",
+      licenseUrl: track.license_ccurl || undefined,
+      sourceUrl: track.shareurl || `https://www.jamendo.com/track/${track.id}`,
+      artworkUrl: track.album_image || track.image || undefined,
+      previewUrl: track.audio,
+      downloadable: Boolean(track.audiodownload_allowed && track.audiodownload),
+    }];
+  });
 }
 
 export function toggleMusicSearchTagSelection(current: string[], tagId: string): string[] {
