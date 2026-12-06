@@ -1,26 +1,21 @@
 import type { ConversationState } from "../../contracts/conversation-state.ts";
 import type { VisualBrief } from "../../contracts/visual-brief.ts";
-import type { ConversationRoundGoal } from "../../conversation/round-protocol.ts";
 
-export const FACILITATOR_PROFILE_VERSION = "2.4.0" as const;
-
-export type FacilitatorGoal = ConversationRoundGoal;
+export const FACILITATOR_PROFILE_VERSION = "3.0.0" as const;
 
 export interface FacilitatorInput {
   state: ConversationState;
-  musicianNames: Record<string, string>;
-  musicianIdentityContexts?: Record<string, string>;
-  preparedSummaries?: Record<string, string>;
-  visualBrief?: VisualBrief | null;
+  visualBrief: VisualBrief | null;
+  musicContext: string;
+  musicianIdentities: Record<string, string>;
 }
 
 export interface FacilitatorPlan {
   speakerIds: string[];
   stageSubtitle: string;
   userInvitation: string;
-  currentGoal: FacilitatorGoal;
-  sentenceStarters: string[];
-  source: "model" | "deterministic-fallback";
+  speakerFocus?: Record<string, string>;
+  source: "model" | "recovery" | "deterministic";
   model?: string;
   profileVersion: typeof FACILITATOR_PROFILE_VERSION;
 }

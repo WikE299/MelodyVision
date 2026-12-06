@@ -16,6 +16,8 @@ import {
   buildResearchDashboardDataset,
   exportResearchStudySessionsCsv,
   exportResearchTrialsCsv,
+  isReportableResearchTrial,
+  isResearchTestParticipantId,
   mergeResearchDashboardDatasets,
   summarizeResearchTrials,
   type ResearchCondition,
@@ -97,7 +99,7 @@ const DATE_INPUT_FORMATTER = new Intl.DateTimeFormat("en-US", {
 
 const CONDITION_LABELS: Record<ResearchCondition, string> = {
   multi_agent: "音乐家共同聆听",
-  single_agent: "单一共创引导",
+  single_agent: "音乐家逐一启发",
   unknown: "未知条件",
 };
 
@@ -480,7 +482,7 @@ function ConditionComparison({ trials }: { trials: ResearchTrialRecord[] }) {
           <tr>
             <th className="w-36 px-4 py-3 font-medium">评价维度</th>
             <th className="px-4 py-3 font-medium">音乐家共同聆听（n={multiCount}）</th>
-            <th className="px-4 py-3 font-medium">单一共创引导（n={singleCount}）</th>
+            <th className="px-4 py-3 font-medium">音乐家逐一启发（n={singleCount}）</th>
           </tr>
         </thead>
         <tbody>
@@ -1003,66 +1005,41 @@ function OverviewView({
   trials,
   allTrials,
   studySessions,
-  currentProtocolVersion,
 }: {
   trials: ResearchTrialRecord[];
   allTrials: ResearchTrialRecord[];
   studySessions: ResearchStudySessionRecord[];
-  currentProtocolVersion: string;
 }) {
   const summary = useMemo(() => summarizeResearchTrials(trials), [trials]);
-  const currentVersionTrials = allTrials.filter(
-    (trial) => trial.protocolVersion === currentProtocolVersion
-  );
-  const analyzableTrials = currentVersionTrials.filter(
-    (trial) => trial.questionnaireComplete
-  );
-  const historicalTrials = allTrials.filter(
-    (trial) => trial.protocolVersion !== currentProtocolVersion
-  );
-  const incompleteTrials = allTrials.filter(
-    (trial) => trial.status !== "completed" || !trial.questionnaireComplete
-  );
-  const errorTrials = allTrials.filter(
-    (trial) => trial.issues.some((item) => item.severity === "error")
-  );
-  const completedSessions = studySessions.filter((session) => session.complete);
-  const sessionIssues = studySessions.filter((session) =>
-    session.issues.some((item) => item.severity === "error")
-  );
+  const participantCount = new Set(allTrials.map((trial) => trial.participantId)).size;
+  const questionnaireCompleteCount = allTrials.filter((trial) => trial.questionnaireComplete).length;
+  const generationCompleteCount = allTrials.filter((trial) => trial.generationComplete).length;
 
   return (
     <div className="space-y-10">
       <section>
         <SectionTitle
           title="数据收集进度"
-          description={`当前共有 ${allTrials.length} 次体验，其中 ${currentVersionTrials.length} 次属于最新实验版本，${analyzableTrials.length} 次完成全部问卷。`}
+          description={`当前纳入 ${allTrials.length} 次完整真实体验，来自 ${participantCount} 位参与者。`}
         />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          <SummaryCard label="全部体验" value={String(allTrials.length)} detail="当前数据源内的总记录" tone="zinc" />
-          <SummaryCard label="最新版本" value={String(currentVersionTrials.length)} detail="可用于当前实验设计" tone="teal" />
-          <SummaryCard label="可分析样本" value={String(analyzableTrials.length)} detail="已完成全部问卷" tone="blue" />
-          <SummaryCard label="尚未完成" value={String(incompleteTrials.length)} detail="流程或问卷未结束" tone="amber" />
-          <SummaryCard label="历史版本" value={String(historicalTrials.length)} detail="可按实验版本单独筛选" tone="zinc" />
-          <SummaryCard label="需要检查" value={String(errorTrials.length)} detail="存在生成或记录异常" tone="rose" />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <SummaryCard label="全部体验" value={String(allTrials.length)} detail="完成且纳入进度统计" tone="teal" />
+          <SummaryCard label="参与用户" value={String(participantCount)} detail="按匿名参与者编号去重" tone="blue" />
+          <SummaryCard label="完整问卷" value={String(questionnaireCompleteCount)} detail="完成对应实验问卷" tone="zinc" />
+          <SummaryCard label="完整作品" value={String(generationCompleteCount)} detail="共创与音乐直出均生成" tone="zinc" />
         </div>
-        <div className="mt-4 border-l-4 border-blue-500 bg-blue-50 px-4 py-3 text-sm leading-relaxed text-blue-900">
-          下方趋势基于当前筛选得到的 <strong>{summary.totalTrials}</strong> 次体验。
-          若当前包含多个实验版本，这些统计只用于数据盘点；正式分析时请筛选单一实验版本。
+        <div className="mt-4 border-l-4 border-emerald-500 bg-emerald-50 px-4 py-3 text-sm leading-relaxed text-emerald-900">
+          已排除自动化测试、测试账号、回收站、流程中断、问卷不完整和作品不完整记录。
+          下方趋势基于当前筛选得到的 <strong>{summary.totalTrials}</strong> 次有效体验。
         </div>
       </section>
 
       {studySessions.length > 0 && (
         <section>
           <SectionTitle
-            title="组内配对实验进度"
-            description="一行代表一位参与者；两次体验必须都完成，才会进入配对分析。"
+            title="组内配对实验明细"
+            description="一行代表一位完成两种体验条件的参与者。"
           />
-          <div className="mb-4 grid gap-3 sm:grid-cols-3">
-            <SummaryCard label="参与者" value={String(studySessions.length)} detail="已创建双体验会话" tone="zinc" />
-            <SummaryCard label="完整配对" value={String(completedSessions.length)} detail="两次体验与最终比较均完成" tone="teal" />
-            <SummaryCard label="需要检查" value={String(sessionIssues.length)} detail="存在缺失周期或比较记录" tone="rose" />
-          </div>
           <div className="overflow-x-auto rounded-md border border-zinc-200 bg-white">
             <table className="w-full min-w-[1060px] text-left text-xs">
               <thead className="bg-zinc-50 text-zinc-500">
@@ -1563,10 +1540,7 @@ function QualityView({
   studySessions: ResearchStudySessionRecord[];
   onSelect: (trial: ResearchTrialRecord) => void;
 }) {
-  const allIssues = trials.flatMap((trial) => trial.issues);
-  const historicalIssues = allIssues.filter((item) => item.code === "legacy_protocol");
-  const issues = allIssues.filter((item) => item.code !== "legacy_protocol");
-  const historicalTrialCount = new Set(historicalIssues.map((item) => item.trialId)).size;
+  const issues = trials.flatMap((trial) => trial.issues);
   const grouped = [...issues.reduce((map, item) => {
     const current = map.get(item.code) || { label: item.label.split("：")[0], count: 0, severity: item.severity };
     current.count += 1;
@@ -1578,13 +1552,7 @@ function QualityView({
   return (
     <div className="space-y-8">
       <section>
-        <SectionTitle title="数据检查" description="区分真正的数据异常与不可直接合并的历史实验记录。" />
-        {historicalTrialCount > 0 && (
-          <div className="mb-4 border-l-4 border-blue-400 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            当前范围内有 <strong>{historicalTrialCount}</strong> 次体验来自历史实验版本。
-            这些记录仍可查看；正式分析时请通过“实验版本”筛选，避免混合不同协议的数据。
-          </div>
-        )}
+        <SectionTitle title="数据检查" description="仅检查当前纳入进度统计的完整真实体验。" />
         {grouped.length ? (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {grouped.map(([code, item]) => (
@@ -2074,9 +2042,29 @@ export default function ResearchDashboardClient({
   const [purgeSource, setPurgeSource] = useState<ManagementSource>("local");
   const [purgeTargets, setPurgeTargets] = useState<ManagementTarget[]>([]);
 
+  const reportableStudySessions = useMemo(
+    () => dataset.studySessions.filter((session) => (
+      session.complete
+      && session.analysisEligible
+      && !session.trashed
+      && !isResearchTestParticipantId(session.participantId)
+    )),
+    [dataset.studySessions]
+  );
+  const reportingTrials = useMemo(
+    () => dataset.trials.filter((trial) => (
+      isReportableResearchTrial(trial)
+    )),
+    [dataset.trials]
+  );
+  const reportingTrialIds = useMemo(
+    () => new Set(reportingTrials.map((trial) => trial.id)),
+    [reportingTrials]
+  );
+
   const filteredTrials = useMemo(() => {
     const query = filters.query.trim().toLowerCase();
-    return dataset.trials.filter((trial) => {
+    return reportingTrials.filter((trial) => {
       if (!matchesAnnotationFilters(trial, filters)) return false;
       if (
         filters.origin === "local" &&
@@ -2109,24 +2097,25 @@ export default function ResearchDashboardClient({
       ].some((value) => value.toLowerCase().includes(query))) return false;
       return true;
     });
-  }, [dataset.trials, filters]);
+  }, [filters, reportingTrials]);
   const filteredTrialIds = useMemo(
     () => new Set(filteredTrials.map((trial) => trial.id)),
     [filteredTrials]
   );
   const filteredStudySessions = useMemo(
-    () => dataset.studySessions.filter((session) => (
+    () => reportableStudySessions.filter((session) => (
       matchesAnnotationFilters(session, filters)
       && [session.firstTrial, session.secondTrial].some(
         (trial) => trial && filteredTrialIds.has(trial.id)
       )
     )),
-    [dataset.studySessions, filteredTrialIds, filters]
+    [filteredTrialIds, filters, reportableStudySessions]
   );
   const trialById = useMemo(() => new Map(dataset.trials.map((trial) => [trial.id, trial])), [dataset.trials]);
   const filteredArtworks = useMemo(() => {
     const query = filters.query.trim().toLowerCase();
     return dataset.artworks.filter((artwork) => {
+      if (!reportingTrialIds.has(artwork.trialId)) return false;
       if (!matchesAnnotationFilters(artwork, filters)) return false;
       if (filters.origin === "local" && !artwork.dataOrigins.includes("local")) return false;
       if (filters.origin === "online" && !artwork.dataOrigins.some((origin) => origin === "online" || origin === "online_cache")) return false;
@@ -2141,14 +2130,14 @@ export default function ResearchDashboardClient({
         .some((value) => value.toLowerCase().includes(query))) return false;
       return true;
     });
-  }, [dataset.artworks, filters, trialById]);
+  }, [dataset.artworks, filters, reportingTrialIds, trialById]);
   const originCounts = useMemo(() => ({
-    local: dataset.trials.filter((trial) => trial.dataOrigins.includes("local")).length,
-    online: dataset.trials.filter((trial) =>
+    local: reportingTrials.filter((trial) => trial.dataOrigins.includes("local")).length,
+    online: reportingTrials.filter((trial) =>
       trial.dataOrigins.some((origin) => origin === "online" || origin === "online_cache")
     ).length,
-    snapshot: dataset.trials.filter((trial) => trial.dataOrigins.includes("snapshot")).length,
-  }), [dataset.trials]);
+    snapshot: reportingTrials.filter((trial) => trial.dataOrigins.includes("snapshot")).length,
+  }), [reportingTrials]);
   const managementDataset = managementSource === "local" ? localDataset : remoteDataset;
   const managementSessions = useMemo(
     () => managementDataset?.studySessions || [],
@@ -2584,8 +2573,8 @@ export default function ResearchDashboardClient({
             <span className="mx-2 text-zinc-300">|</span>
             截止 {formatDate(dataset.source.capturedAt, true)}
             <span className="mx-2 text-zinc-300">|</span>
-            共 {dataset.trials.length} 次体验
-            {dataset.studySessions.length > 0 && <> · {dataset.studySessions.length} 位参与者</>}
+            共 {reportingTrials.length} 次有效体验
+            {reportableStudySessions.length > 0 && <> · {reportableStudySessions.length} 个完整配对会话</>}
             <span className="mx-2 text-zinc-300">|</span>
             本地 {originCounts.local} · 线上 {originCounts.online}
             {originCounts.snapshot > 0 && <> · 快照 {originCounts.snapshot}</>}
@@ -2674,7 +2663,7 @@ export default function ResearchDashboardClient({
               >
                 <option value="all">全部体验路径</option>
                 <option value="multi_agent">音乐家共同聆听</option>
-                <option value="single_agent">单一共创引导</option>
+                <option value="single_agent">音乐家逐一启发</option>
                 <option value="unknown">未知</option>
               </select>
             </FilterField>
@@ -2768,13 +2757,13 @@ export default function ResearchDashboardClient({
             </div>
           )}
           <div className="mt-3 flex items-center justify-between gap-3 text-xs text-zinc-500">
-            <p>当前统计：{filteredTrials.length} 次体验 / 数据源共 {dataset.trials.length} 次</p>
+            <p>当前统计：{filteredTrials.length} 次体验 / 有效体验共 {reportingTrials.length} 次</p>
             <button
               type="button"
               onClick={() => setFilters({ ...INITIAL_FILTERS, protocol: "all" })}
               className="font-medium text-teal-700 hover:underline"
             >
-              清除筛选并显示全部版本
+              清除筛选
             </button>
           </div>
         </section>
@@ -2783,9 +2772,8 @@ export default function ResearchDashboardClient({
           {view === "overview" && (
             <OverviewView
               trials={filteredTrials}
-              allTrials={dataset.trials}
+              allTrials={reportingTrials}
               studySessions={filteredStudySessions}
-              currentProtocolVersion={dataset.currentProtocolVersion}
             />
           )}
           {view === "trials" && (

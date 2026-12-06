@@ -9,9 +9,11 @@ import { insertConversationSnapshot } from "@/lib/db/research-data";
 import { isInteractiveCondition } from "@/lib/contracts";
 import { SINGLE_GUIDE_ID } from "@/lib/agents/single-guide";
 import { getStudyTrial, updateStudyTrial } from "@/lib/db/study-trials";
+import { isNonPersistentAcceptanceRequest } from "@/lib/acceptance-request";
 
 export async function POST(request: NextRequest) {
   try {
+    const skipPersistence = isNonPersistentAcceptanceRequest(request);
     const body = await request.json() as Record<string, unknown>;
     const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
     const trialId = typeof body.trialId === "string" ? body.trialId.trim() : sessionId;
@@ -50,7 +52,7 @@ export async function POST(request: NextRequest) {
       selectedMusicianIds,
       condition,
       turnPolicy: {
-        maxUserRounds: condition === "multi_agent" ? 4 : 2,
+        maxUserRounds: 2,
         userMayInterrupt: condition !== "multi_agent",
         userMayGenerateEarly: condition === "multi_agent",
       },
@@ -58,10 +60,10 @@ export async function POST(request: NextRequest) {
     });
     const nextState = startUserFirstConversation(state);
     const facilitatorPlan = createReflectivePlan(nextState);
-    await insertConversationSnapshot(nextState, "conversation-started").catch((error) => {
-      console.error("Conversation start snapshot failed:", error);
-    });
-    if (studyTrial) await updateStudyTrial({ id: trialId, status: "interacting" });
+    if (!skipPersistence) {
+      await insertConversationSnapshot(nextState, "conversation-started");
+      if (studyTrial) await updateStudyTrial({ id: trialId, status: "interacting" });
+    }
     return Response.json({
       state: nextState,
       facilitatorPlan,

@@ -21,7 +21,6 @@ import {
   type AudioSourceMetadata,
 } from "@/lib/audio/music-profile-adapter";
 import {
-  requestRemoteMusicProfile,
   requestRichMusicProfile,
   warmRichAnalysisService,
 } from "@/lib/audio/rich-analysis-client";
@@ -136,7 +135,7 @@ const COPY = {
     participantLabel: "参与者编号",
     participantPlaceholder: "请输入实验编号",
     studyProgress: (period: number) => `第 ${period} / 2 次体验`,
-    startStudy: "开始第一次体验",
+    startStudy: "选择两段音乐",
     continueStudy: "继续下一次体验",
     resumeStudy: "继续当前体验",
     studyCompleted: "本次实验已经完成",
@@ -221,7 +220,7 @@ const COPY = {
     participantLabel: "Participant ID",
     participantPlaceholder: "Enter the study ID",
     studyProgress: (period: number) => `Experience ${period} of 2`,
-    startStudy: "Start the first experience",
+    startStudy: "Choose two music tracks",
     continueStudy: "Continue to the next experience",
     resumeStudy: "Resume this experience",
     studyCompleted: "This study session is complete",
@@ -327,6 +326,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       .then((payload) => {
         if (cancelled) return;
         setStudyPayload(payload);
+        setStudyEntryStarted(true);
         setParticipantId(payload.session.participantId);
         setStudyMusicSelection([payload.session.stimulusX, payload.session.stimulusY]);
         sessionStorage.setItem("studySession", JSON.stringify(payload.session));
@@ -441,14 +441,9 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
           sourceKind: context.sourceKind,
           catalogItemId: context.catalogItemId,
       };
-      const richAnalysis = context.remoteSourceUrl
-        ? requestRemoteMusicProfile({
-            sourceUrl: context.remoteSourceUrl,
-            fileName,
-          }, richRequest)
-        : file
-          ? requestRichMusicProfile(file, richRequest)
-          : Promise.reject(new Error("Audio source is missing"));
+      const richAnalysis = file
+        ? requestRichMusicProfile(file, richRequest)
+        : Promise.reject(new Error("Audio source is missing"));
       const [richResult] = await Promise.allSettled([richAnalysis]);
       if (richResult.status === "fulfilled") {
         setAnalysisServiceReady(true);
@@ -614,39 +609,54 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     sourceUrl?: string;
     reportProgress?: boolean;
   }): Promise<File> => {
-    const downloadResponse = await fetch(getExternalMusicPlaybackUrl(id, sourceUrl));
-    if (!downloadResponse.ok) {
-      const data = await downloadResponse.json().catch(() => null) as { error?: string } | null;
-      throw new Error(data?.error || copy.downloadFailed);
-    }
-
-    const contentType = downloadResponse.headers.get("content-type") || "audio/mpeg";
-    const totalBytes = Number(downloadResponse.headers.get("content-length") || 0);
-    if (!downloadResponse.body) {
-      const blob = await downloadResponse.blob();
-      if (blob.size < 1024) throw new Error(copy.downloadFailed);
-      return new File([blob], `${title}.mp3`, { type: contentType });
-    }
-
-    const reader = downloadResponse.body.getReader();
-    const chunks: ArrayBuffer[] = [];
-    let receivedBytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = new Uint8Array(value.byteLength);
-      chunk.set(value);
-      chunks.push(chunk.buffer);
-      receivedBytes += value.byteLength;
-      if (reportProgress) {
-        setPreparingSearchAudio({
-          id,
-          progress: totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null,
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        if (reportProgress) setPreparingSearchAudio({ id, progress: 0 });
+        const downloadResponse = await fetch(getExternalMusicPlaybackUrl(id, sourceUrl), {
+          cache: "no-store",
+          signal: AbortSignal.timeout(90_000),
         });
+        if (!downloadResponse.ok) {
+          const data = await downloadResponse.json().catch(() => null) as { error?: string } | null;
+          throw new Error(data?.error || copy.downloadFailed);
+        }
+
+        const contentType = downloadResponse.headers.get("content-type") || "audio/mpeg";
+        const totalBytes = Number(downloadResponse.headers.get("content-length") || 0);
+        if (!downloadResponse.body) {
+          const blob = await downloadResponse.blob();
+          if (blob.size < 1024) throw new Error(copy.downloadFailed);
+          return new File([blob], `${title}.mp3`, { type: contentType });
+        }
+
+        const reader = downloadResponse.body.getReader();
+        const chunks: ArrayBuffer[] = [];
+        let receivedBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = new Uint8Array(value.byteLength);
+          chunk.set(value);
+          chunks.push(chunk.buffer);
+          receivedBytes += value.byteLength;
+          if (reportProgress) {
+            setPreparingSearchAudio({
+              id,
+              progress: totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null,
+            });
+          }
+        }
+        if (receivedBytes < 1024) throw new Error(copy.downloadFailed);
+        return new File(chunks, `${title}.mp3`, { type: contentType });
+      } catch (error) {
+        lastError = error;
+        if (attempt < 3) {
+          await new Promise((resolve) => window.setTimeout(resolve, attempt * 500));
+        }
       }
     }
-    if (receivedBytes < 1024) throw new Error(copy.downloadFailed);
-    return new File(chunks, `${title}.mp3`, { type: contentType });
+    throw lastError instanceof Error ? lastError : new Error(copy.downloadFailed);
   };
 
   const ensureSearchAudioFile = async (
@@ -666,7 +676,9 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       reportProgress,
     })
       .then(async (file) => {
-        await saveStudyAudioFile(choice.id, file);
+        await saveStudyAudioFile(choice.id, file).catch((error) => {
+          console.warn("Search audio could not be cached for reuse:", error);
+        });
         return file;
       })
       .finally(() => {
@@ -799,23 +811,13 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     if (choice.sourceKind === "search") {
       setPreparingSearchAudio({ id: choice.catalogItemId || choice.id, progress: 0 });
       try {
-        try {
-          const file = await ensureSearchAudioFile(choice, true);
-          await handleFileSelect(file, {
-            ...context,
-            playbackUrl: choice.playbackUrl,
-            remoteSourceUrl: undefined,
-            fileSize: file.size,
-          });
-        } catch (cacheError) {
-          if (!choice.remoteSourceUrl) throw cacheError;
-          console.warn("Local search-audio cache unavailable; using remote analysis.", cacheError);
-          await handleFileSelect(null, {
-            ...context,
-            playbackUrl: choice.playbackUrl,
-            remoteSourceUrl: choice.remoteSourceUrl,
-          });
-        }
+        const file = await ensureSearchAudioFile(choice, true);
+        await handleFileSelect(file, {
+          ...context,
+          playbackUrl: choice.playbackUrl,
+          remoteSourceUrl: undefined,
+          fileSize: file.size,
+        });
       } finally {
         setPreparingSearchAudio(null);
       }
@@ -962,14 +964,21 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     if (analyzing) return;
     setAnalysisElapsedSeconds(0);
     setAnalyzing(true);
+    setPreparingSearchAudio({ id: item.id, progress: 0 });
     setError(null);
 
     try {
-      await handleFileSelect(null, {
+      const file = await downloadSearchAudio({
+        id: item.id,
+        title: item.title,
+        sourceUrl: item.previewUrl,
+        reportProgress: true,
+      });
+      await handleFileSelect(file, {
         sourceKind: "search",
         fileName: `${item.title}.mp3`,
         playbackUrl: getExternalMusicPlaybackUrl(item.id, item.previewUrl),
-        remoteSourceUrl: item.previewUrl,
+        fileSize: file.size,
         catalogItemId: item.id,
         sourceMetadata: {
           title: item.title,
@@ -983,6 +992,8 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
       console.error("External music download failed:", err);
       setAnalyzing(false);
       setError(copy.downloadFailed);
+    } finally {
+      setPreparingSearchAudio(null);
     }
   };
 
@@ -1523,7 +1534,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
               {activeInputMode === "examples" && (
                 <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    {audioCatalog.map((item) => (
+                    {audioCatalog.filter((item) => studyMode !== true || item.publicUseStatus === "cleared").map((item) => (
                       <CatalogItemCard
                         key={item.id}
                         item={item}

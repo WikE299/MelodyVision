@@ -7,6 +7,8 @@ import {
   exportResearchQuestionnaireItemsCsvFromDataset,
   exportResearchStudySessionsCsv,
   exportResearchTrialsCsv,
+  isReportableResearchTrial,
+  isResearchTestParticipantId,
   mergeResearchDashboardDatasets,
   summarizeResearchTrials,
   type RawExperimentExport,
@@ -497,15 +499,38 @@ test("legacy missing scores are not treated as zero", () => {
   assert.equal(immersion?.mean, 5);
 });
 
-test("dashboard reports failed baseline and legacy protocol issues", () => {
+test("dashboard reports failed baseline without treating protocol replacement as data damage", () => {
   const dataset = buildResearchDashboardDataset(fixture());
   const legacy = dataset.trials.find((trial) => trial.id === "trial-legacy");
   assert.ok(legacy);
   assert.equal(legacy.questionnaireComplete, true);
   assert.equal(legacy.baselineComplete, false);
   assert.ok(legacy.issues.some((item) => item.code === "baseline_failed"));
-  assert.ok(legacy.issues.some((item) => item.code === "legacy_protocol"));
+  assert.equal(legacy.issues.some((item) => item.code === "legacy_protocol"), false);
   assert.ok(legacy.issues.some((item) => item.code === "missing_co_created_run"));
+});
+
+test("reporting eligibility excludes tests and incomplete trials without rejecting legacy status metadata", () => {
+  const dataset = buildResearchDashboardDataset(fixture());
+  const current = dataset.trials.find((trial) => trial.id === "trial-current");
+  assert.ok(current);
+  const completed = {
+    ...current,
+    participantId: "pilot-01",
+    status: "completed",
+    questionnaireComplete: true,
+    generationComplete: true,
+    analysisEligible: true,
+    trashed: false,
+  };
+
+  assert.equal(isReportableResearchTrial(completed), true);
+  assert.equal(isReportableResearchTrial({ ...completed, studySessionId: "" }), true);
+  assert.equal(isReportableResearchTrial({ ...completed, status: "evaluating" }), true);
+  assert.equal(isReportableResearchTrial({ ...completed, participantId: "E2E-001" }), false);
+  assert.equal(isReportableResearchTrial({ ...completed, questionnaireComplete: false }), false);
+  assert.equal(isResearchTestParticipantId("test02"), true);
+  assert.equal(isResearchTestParticipantId("participant-02"), false);
 });
 
 test("dashboard flags a baseline generated before artwork evaluation", () => {

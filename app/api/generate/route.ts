@@ -25,11 +25,17 @@ import {
 import { characters } from "@/lib/characters";
 import { buildVisualPresetPrompt } from "@/lib/prompts/visual-presets";
 import {
+  applyLockedStyleDecision,
   selectFallbackStyleDecision,
   validateStyleExecution,
   type StyleDecision,
 } from "@/lib/prompts/style-catalog";
+import {
+  isMusicOnlyStyleDecision,
+  selectMusicOnlyStyleDecision,
+} from "@/lib/prompts/style-matcher";
 import { insertGenerationRun } from "@/lib/db/generation-runs";
+import { getAudioAnalysisForTrial } from "@/lib/db/research-data";
 import {
   isGenerationRole,
   isInteractiveCondition,
@@ -40,6 +46,7 @@ import {
   type VisualBrief,
 } from "@/lib/contracts";
 import { parseConversationState } from "@/lib/conversation";
+import { assertCoCreationGenerationReady } from "@/lib/conversation/generation-readiness";
 import { parseVisualBrief } from "@/lib/visual-brief";
 import {
   completeBaselineJob,
@@ -47,11 +54,12 @@ import {
   failBaselineJob,
   getStudyTrial,
   getStudyTrialStyleDecision,
-  setStudyTrialStyleDecision,
+  setStudyTrialMusicOnlyStyleDecision,
   updateStudyTrial,
 } from "@/lib/db/study-trials";
 import { usesSupabaseDatabase } from "@/lib/db";
 import { persistGeneratedImage } from "@/lib/storage/generated-images";
+import { isNonPersistentAcceptanceRequest } from "@/lib/acceptance-request";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -293,7 +301,9 @@ function buildFallbackImagePrompt(
           .map((field) => `${field.field}=${Array.isArray(field.value) ? field.value.join(" / ") : field.value} [${field.status}]`)
           .join("; ")}.`
       : "",
-    `Use the following source impressions as mandatory visual anchors: ${sourceFragments}.`,
+    sourceFragments
+      ? `Use the following source impressions as mandatory visual anchors: ${sourceFragments}.`
+      : "",
     comments.some((comment) => comment.userResonance)
       ? `Give strongest visual priority to the user-resonant impressions from: ${comments.filter((comment) => comment.userResonance).map((comment) => comment.characterId).join(", ")}.`
       : "",
@@ -610,6 +620,9 @@ function validatePromptDirectorBrief(
       "dancer",
       "couple",
       "traveler",
+      "knight",
+      "soldier",
+      "warrior",
     ];
     const usedTextTerms = forbiddenTextTerms.filter((term) =>
       new RegExp(`\\b${term}\\b`, "i").test(promptLower)
@@ -660,6 +673,12 @@ function validatePromptDirectorBrief(
     negativePrompt: brief.negativePrompt || "",
     lockedDecision: input.lockedStyleDecision,
   }));
+  if (
+    input.styleSelectionScope === "shared_music_only" &&
+    !isMusicOnlyStyleDecision(brief.styleDecision)
+  ) {
+    errors.push("Shared experimental styleDecision must be derived from music evidence only");
+  }
 
   if (!hasStringItems(brief.visualKeywords)) {
     errors.push("visualKeywords must contain at least one item");
@@ -825,7 +844,10 @@ function buildPromptDirectorStep(
   input: PromptDirectorInput,
   label: PromptDirectorStep["label"]
 ): PromptDirectorStep {
-  const parsed = parsePromptDirectorBrief(result.content);
+  const rawParsed = parsePromptDirectorBrief(result.content);
+  const parsed = rawParsed
+    ? applyLockedStyleDecision(rawParsed, input.lockedStyleDecision)
+    : null;
   const parseStatus = parsed ? "ok" : "invalid-json";
 
   return {
@@ -1275,6 +1297,8 @@ function validateCoCreationContext(input: {
     throw new Error("MusicProfile does not belong to this conversation");
   }
 
+  assertCoCreationGenerationReady({ conversationState, visualBrief });
+
   const messageIds = new Set(conversationState.messages.map((message) => message.id));
   for (const [field, value] of Object.entries(visualBrief.fields)) {
     for (const source of value.sources) {
@@ -1300,15 +1324,18 @@ export async function POST(request: NextRequest) {
   const timings: Record<string, number> = {};
   let baselineTrialId = "";
   let primaryCoCreatedTrialId = "";
+  const skipPersistence = isNonPersistentAcceptanceRequest(request);
 
   try {
     const body = await request.json();
-    const { comments, presets, musicAnalysis } = body;
+    const comments = body.comments;
+    let presets = body.presets;
+    let musicAnalysis = body.musicAnalysis;
     const generationRole: GenerationRole = isGenerationRole(body.generationRole)
       ? body.generationRole
       : "co_created";
     const trialId = typeof body.trialId === "string" ? body.trialId.trim() : "";
-    baselineTrialId = generationRole === "direct_baseline" ? trialId : "";
+    baselineTrialId = generationRole === "direct_baseline" && !skipPersistence ? trialId : "";
     let effectiveUserNote = typeof body.userNote === "string" ? body.userNote : "";
     const commentWeights = normalizeCommentWeights(body.commentWeights);
     const promptOverride =
@@ -1343,17 +1370,31 @@ export async function POST(request: NextRequest) {
       if (promptOverride || negativePromptOverride) {
         return Response.json({ error: "Direct baseline does not accept prompt overrides" }, { status: 400 });
       }
-      const trial = await getStudyTrial(trialId);
-      if (!trial) return Response.json({ error: "Trial not found" }, { status: 404 });
-      lockedStyleDecision = await getStudyTrialStyleDecision(trialId);
-      condition = trial.condition;
-      musicProfile = parseMusicProfile(body.musicProfile);
-      if (!musicProfile || musicProfile.id !== trial.musicProfileId) {
-        return Response.json({ error: "Direct baseline requires the trial MusicProfile" }, { status: 409 });
-      }
-      const baselineLease = typeof body.baselineLease === "string" ? body.baselineLease : "";
-      if (!await consumeBaselineJobLease(trialId, baselineLease)) {
-        return Response.json({ error: "Direct baseline job was already claimed or completed" }, { status: 409 });
+      if (skipPersistence) {
+        musicProfile = parseMusicProfile(body.musicProfile);
+        if (!musicProfile) {
+          return Response.json({ error: "Acceptance baseline requires MusicProfile" }, { status: 400 });
+        }
+        musicAnalysis = body.musicAnalysis && typeof body.musicAnalysis === "object"
+          ? body.musicAnalysis
+          : {};
+        presets = {};
+      } else {
+        const trial = await getStudyTrial(trialId);
+        if (!trial) return Response.json({ error: "Trial not found" }, { status: 404 });
+        lockedStyleDecision = await getStudyTrialStyleDecision(trialId);
+        condition = trial.condition;
+        const authoritativeAudio = await getAudioAnalysisForTrial(trialId);
+        musicProfile = parseMusicProfile(authoritativeAudio?.musicProfile);
+        if (!musicProfile || musicProfile.id !== trial.musicProfileId) {
+          return Response.json({ error: "Direct baseline requires stored trial audio analysis" }, { status: 409 });
+        }
+        musicAnalysis = authoritativeAudio?.compatibilityAnalysis || {};
+        presets = {};
+        const baselineLease = typeof body.baselineLease === "string" ? body.baselineLease : "";
+        if (!await consumeBaselineJobLease(trialId, baselineLease)) {
+          return Response.json({ error: "Direct baseline job was already claimed or completed" }, { status: 409 });
+        }
       }
       effectiveUserNote = "";
       normalizedComments = [];
@@ -1381,7 +1422,7 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         );
       }
-      if (trialId) {
+      if (trialId && !skipPersistence) {
         const trial = await getStudyTrial(trialId);
         if (
           !trial ||
@@ -1391,6 +1432,14 @@ export async function POST(request: NextRequest) {
         ) {
           return Response.json({ error: "Trial context does not match the co-created generation" }, { status: 409 });
         }
+        const authoritativeAudio = await getAudioAnalysisForTrial(trialId);
+        const authoritativeProfile = parseMusicProfile(authoritativeAudio?.musicProfile);
+        if (!authoritativeProfile || authoritativeProfile.id !== trial.musicProfileId) {
+          return Response.json({ error: "Co-created generation requires stored trial audio analysis" }, { status: 409 });
+        }
+        musicProfile = authoritativeProfile;
+        musicAnalysis = authoritativeAudio?.compatibilityAnalysis || {};
+        presets = {};
         if (!trial.coCreatedRunId) {
           primaryCoCreatedTrialId = trialId;
           await updateStudyTrial({ id: trialId, status: "generating" });
@@ -1487,7 +1536,7 @@ export async function POST(request: NextRequest) {
         timings,
       };
       const logPath = await writeGenerationRunLog(runId, runLog);
-      await insertGenerationRun({
+      if (!skipPersistence) await insertGenerationRun({
         id: runId,
         sessionId,
         trialId,
@@ -1517,7 +1566,7 @@ export async function POST(request: NextRequest) {
         logPath,
       });
 
-      if (trialId) {
+      if (trialId && !skipPersistence) {
         if (generationRole === "direct_baseline") {
           await completeBaselineJob(trialId, runId);
         } else if (primaryCoCreatedTrialId) {
@@ -1555,6 +1604,22 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: "Comments required" }, { status: 400 });
     }
 
+    let musicStyleMatch: ReturnType<typeof selectMusicOnlyStyleDecision> | null = null;
+    if (musicProfile) {
+      musicStyleMatch = selectMusicOnlyStyleDecision({
+        musicProfile,
+        musicAnalysis,
+      });
+      if (trialId && !skipPersistence && !isMusicOnlyStyleDecision(lockedStyleDecision)) {
+        lockedStyleDecision = await setStudyTrialMusicOnlyStyleDecision(
+          trialId,
+          musicStyleMatch.decision
+        );
+      } else if (!isMusicOnlyStyleDecision(lockedStyleDecision)) {
+        lockedStyleDecision = musicStyleMatch.decision;
+      }
+    }
+
     const promptDirectorInput = buildPromptDirectorInput(
       characters,
       normalizedComments,
@@ -1564,7 +1629,9 @@ export async function POST(request: NextRequest) {
       { musicProfile, visualBrief, conversationState },
       generationRole,
       {
-        selectionScope: trialId ? "shared_music_only" : "all_sources",
+        selectionScope: isMusicOnlyStyleDecision(lockedStyleDecision)
+          ? "shared_music_only"
+          : "all_sources",
         lockedStyleDecision,
       }
     );
@@ -1594,9 +1661,6 @@ export async function POST(request: NextRequest) {
       musicProfile: promptDirectorInput.musicProfile,
       musicAnalysis: promptDirectorInput.musicAnalysis,
     });
-    if (trialId && !lockedStyleDecision) {
-      lockedStyleDecision = await setStudyTrialStyleDecision(trialId, resolvedStyleDecision);
-    }
     const cleanedPrompt = cleanImagePrompt(promptBrief?.finalPrompt || "");
     if (!cleanedPrompt) {
       promptSource = "deterministic-fallback";
@@ -1662,6 +1726,12 @@ export async function POST(request: NextRequest) {
         presets,
         userNote: effectiveUserNote,
         humanPresence: promptDirectorInput.humanPresence,
+        styleSelection: musicStyleMatch
+          ? {
+              selectorVersion: musicStyleMatch.selectorVersion,
+              scoreBreakdown: musicStyleMatch.scoreBreakdown,
+            }
+          : null,
       },
       prompt: {
         source: promptSource,
@@ -1697,7 +1767,7 @@ export async function POST(request: NextRequest) {
       timings,
     };
     const logPath = await writeGenerationRunLog(runId, runLog);
-    await insertGenerationRun({
+    if (!skipPersistence) await insertGenerationRun({
       id: runId,
       sessionId,
       trialId,
@@ -1728,7 +1798,7 @@ export async function POST(request: NextRequest) {
     });
 
 
-    if (trialId) {
+    if (trialId && !skipPersistence) {
       if (generationRole === "direct_baseline") {
         await completeBaselineJob(trialId, runId);
       } else if (primaryCoCreatedTrialId) {

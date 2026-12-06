@@ -75,6 +75,7 @@ export interface FacilitatorState {
   lastSubtitleMessageId?: string;
   pendingQuestion?: string;
   askedQuestions: string[];
+  speakerFocus?: Record<string, string>;
 }
 
 export interface VisualBriefReference {
@@ -96,6 +97,7 @@ export interface ConversationState {
   turnOwner: ConversationTurnOwner;
   turnPolicy: ConversationTurnPolicy;
   completedUserRounds: number;
+  finalAmendmentMessageId?: string;
   consecutiveMusicianMessages: number;
   userCanInterrupt: boolean;
   activeSpeakerIds: string[];

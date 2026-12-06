@@ -5,6 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { CURRENT_STUDY_PROTOCOL_VERSION } from "../lib/contracts/study-trial.ts";
 import { createCatalogStyleDecision, STYLE_CATALOG } from "../lib/prompts/style-catalog.ts";
+import {
+  MUSIC_ONLY_STYLE_ADAPTATION,
+  isMusicOnlyStyleDecision,
+} from "../lib/prompts/style-matcher.ts";
 
 test("study trial persistence keeps one idempotent baseline and paired run metadata", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "melodyvision-study-"));
@@ -30,6 +34,29 @@ test("study trial persistence keeps one idempotent baseline and paired run metad
       trials.setStudyTrialStyleDecision(
         trial.id,
         createCatalogStyleDecision(STYLE_CATALOG[0], ["A conflicting style choice."])
+      ),
+      /already locked/
+    );
+    const musicOnlyStyle = createCatalogStyleDecision(
+      STYLE_CATALOG[9],
+      ["music:rhythm.bpm=72", "music:dynamics.averageEnergy=0.4"]
+    );
+    musicOnlyStyle.adaptation = MUSIC_ONLY_STYLE_ADAPTATION;
+    musicOnlyStyle.secondaryTechnique = "";
+    const migratedStyle = await trials.setStudyTrialMusicOnlyStyleDecision(trial.id, musicOnlyStyle);
+    assert.equal(isMusicOnlyStyleDecision(migratedStyle), true);
+    assert.deepEqual(await trials.getStudyTrialStyleDecision(trial.id), musicOnlyStyle);
+    await assert.rejects(
+      trials.setStudyTrialMusicOnlyStyleDecision(
+        trial.id,
+        {
+          ...musicOnlyStyle,
+          primaryStyleId: STYLE_CATALOG[0].id,
+          label: STYLE_CATALOG[0].label,
+          productionPrompt: STYLE_CATALOG[0].productionPrompt,
+          executionKeywords: STYLE_CATALOG[0].executionKeywords,
+          avoid: STYLE_CATALOG[0].avoid,
+        }
       ),
       /already locked/
     );
@@ -190,7 +217,7 @@ test("study trial persistence keeps one idempotent baseline and paired run metad
     assert.equal(exported.trials.some((item) => item.id === "recovered-trial"), true);
     assert.equal(
       JSON.parse(String(exported.trials.find((item) => item.id === trial.id)?.style_decision_json)).primaryStyleId,
-      styleDecision.primaryStyleId
+      musicOnlyStyle.primaryStyleId
     );
     assert.equal(exported.runs.filter((run) => run.trial_id === trial.id).length, 2);
   } finally {

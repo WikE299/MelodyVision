@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "fluid": true,
+  "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
   "functions": {
     "api/audio-profile.py": {
       "maxDuration": 300,

@@ -1,5 +1,5 @@
 import {
-  createDeterministicFacilitatorPlan,
+  createRecoveryFacilitatorPlan as createRecoveryTurnPlan,
   getEligibleSpeakerIds,
 } from "../agents/facilitator/runner.ts";
 import {
@@ -8,7 +8,6 @@ import {
 } from "../agents/facilitator/types.ts";
 import type { ConversationState } from "../contracts/conversation-state.ts";
 import type { VisualBrief } from "../contracts/visual-brief.ts";
-import { goalForVisualBrief, ROUND_GUIDANCE } from "./round-protocol.ts";
 import { createReflectivePlan } from "./reflective-plan.ts";
 
 export function createRecoveryFacilitatorPlan(
@@ -24,17 +23,15 @@ export function createRecoveryFacilitatorPlan(
     state.status === "idle" &&
     getEligibleSpeakerIds(state).length > 0
   ) {
-    return createDeterministicFacilitatorPlan({
+    return createRecoveryTurnPlan({
       state,
-      visualBrief,
-      musicianNames: Object.fromEntries(
-        state.selectedMusicianIds.map((id) => [id, id])
-      ),
     });
   }
 
-  const goal = goalForVisualBrief(visualBrief, state.completedUserRounds);
-  const ready = Boolean(visualBrief?.readiness.ready);
+  const ready = state.phase === "ready" || state.status === "ready-to-generate";
+  const latestHostMessage = [...state.messages]
+    .reverse()
+    .find((message) => message.role === "facilitator");
   return {
     speakerIds: [...state.queuedSpeakerIds],
     stageSubtitle: state.queuedSpeakerIds.length > 0
@@ -42,12 +39,13 @@ export function createRecoveryFacilitatorPlan(
       : ready
         ? "画面线索已经聚拢，可以进入生成。"
         : "沿着刚才的画面继续，不需要重新开始。",
-    userInvitation: ready
-      ? "这些线索已经可以形成画面。"
-      : ROUND_GUIDANCE[goal].question,
-    currentGoal: goal,
-    sentenceStarters: [],
-    source: "deterministic-fallback",
+    userInvitation: state.turnOwner === "user" && latestHostMessage
+      ? latestHostMessage.content
+      : ready
+        ? "这些线索已经可以形成画面。"
+        : "继续听完这一轮，再说说你想保留或改变什么。",
+    speakerFocus: state.facilitator.speakerFocus,
+    source: "recovery",
     profileVersion: FACILITATOR_PROFILE_VERSION,
   };
 }

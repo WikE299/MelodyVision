@@ -19,7 +19,11 @@ import {
   sanitizeImagePromptForProvider,
   type PromptDirectorCoCreationContext,
 } from "../lib/prompts/image-gen.ts";
-import { createCatalogStyleDecision, STYLE_CATALOG } from "../lib/prompts/style-catalog.ts";
+import {
+  isMusicOnlyStyleDecision,
+  MUSIC_ONLY_STYLE_ADAPTATION,
+  selectMusicOnlyStyleDecision,
+} from "../lib/prompts/style-matcher.ts";
 
 function runtime() {
   let id = 0;
@@ -121,10 +125,7 @@ test("Version 2 prompt input preserves VisualBrief fields and exact source refer
 
 test("direct baseline prompt input contains music evidence and no co-creation data", () => {
   const musicProfile = createMusicProfile("music-baseline-v2");
-  const lockedStyleDecision = createCatalogStyleDecision(
-    STYLE_CATALOG[8],
-    ["Bright, playful motion in the shared MusicProfile."]
-  );
+  const lockedStyleDecision = selectMusicOnlyStyleDecision({ musicProfile }).decision;
   const input = buildPromptDirectorInput(
     characters,
     [],
@@ -158,6 +159,65 @@ test("direct baseline prompt input contains music evidence and no co-creation da
   assert.match(instruction, /Copy lockedStyleDecision into styleDecision exactly/);
   assert.match(instruction, /changing it would invalidate the comparison/);
   assert.doesNotMatch(instruction, /Treat these co-created fields as authoritative/);
+});
+
+test("music-only style selection cannot carry user scenes into a paired baseline", () => {
+  const musicProfile = createMusicProfile("music-style-isolation");
+  const first = selectMusicOnlyStyleDecision({
+    musicProfile,
+    musicAnalysis: { description: "USER_SENTINEL_ICEBERG beneath a black ocean" },
+  });
+  const second = selectMusicOnlyStyleDecision({ musicProfile });
+
+  assert.equal(first.decision.primaryStyleId, second.decision.primaryStyleId);
+  assert.equal(first.decision.adaptation, MUSIC_ONLY_STYLE_ADAPTATION);
+  assert.equal(first.decision.secondaryTechnique, "");
+  assert.equal(isMusicOnlyStyleDecision(first.decision), true);
+  assert.ok(first.decision.evidence.every((item) => item.startsWith("music:")));
+  assert.doesNotMatch(JSON.stringify(first.decision), /USER_SENTINEL_ICEBERG|black ocean/i);
+});
+
+test("music-only style selection remains diverse across strong music metadata cues", () => {
+  const cases = [
+    { id: "electronic", tags: ["electronic", "synth", "pulse"], expected: "pixel_8bit" },
+    { id: "traditional", tags: ["古琴", "中国传统", "留白"], expected: "ink_animation" },
+    { id: "cinematic", tags: ["cinematic", "filmscore", "soundtrack"], expected: "live_action_cinema" },
+    { id: "ambient", tags: ["ambient", "peaceful", "warm"], expected: "luminous_cinematic_anime" },
+    { id: "playful", tags: ["playful", "cheerful", "pop"], expected: "chibi_3d" },
+  ];
+  const selected = cases.map(({ id, tags, expected }) => {
+    const profile = createMusicProfile(`music-style-${id}`);
+    profile.audio.contentHash = `hash-${id}`;
+    const decision = selectMusicOnlyStyleDecision({
+      musicProfile: profile,
+      musicAnalysis: { sourceMetadata: { title: id, tags } },
+    }).decision;
+    assert.equal(decision.primaryStyleId, expected);
+    return decision.primaryStyleId;
+  });
+
+  assert.equal(new Set(selected).size, cases.length);
+});
+
+test("an energetic dark ambient track does not default to oil or a soft puppet medium", () => {
+  const profile = createMusicProfile("music-style-energetic-ambient");
+  profile.audio.contentHash = "019a54f65d08f2bcb954b252ba189e206a02c9069bd6f18235e5862abe7220c3";
+  profile.rhythm.bpm.value = 123.05;
+  profile.rhythm.beatStrength.value = 0.997;
+  profile.dynamics.averageEnergy.value = 0.627;
+  profile.dynamics.dynamicComplexity.value = 0.185;
+  profile.timbre.brightness.value = 0.14;
+  profile.timbre.warmth.value = 0.75;
+  profile.timbre.roughness.value = 0.434;
+
+  const match = selectMusicOnlyStyleDecision({
+    musicProfile: profile,
+    musicAnalysis: { sourceMetadata: { tags: ["ambient"] } },
+  });
+
+  assert.equal(match.decision.primaryStyleId, "dramatic_graphic_manga");
+  assert.notEqual(match.decision.primaryStyleId, "expressive_oil");
+  assert.notEqual(match.decision.primaryStyleId, "felt_puppet");
 });
 
 test("provider prompt sanitizer translates known IP references into generic visual traits", () => {
@@ -242,6 +302,21 @@ test("human presence policy allows an explicit visible person and preserves coun
   assert.equal(policy.mode, "visible");
   assert.equal(policy.count, "pair");
   assert.match(policy.reason, /visible human subject/);
+});
+
+test("human presence policy recognizes a user-authored knight but not an excluded one", () => {
+  const included = inferHumanPresencePolicy({
+    generationRole: "co_created",
+    coCreation: humanContext(["一个骑士手持长剑，站在城堡前。"]),
+  });
+  const excluded = inferHumanPresencePolicy({
+    generationRole: "co_created",
+    coCreation: humanContext(["不要画骑士，只要城堡和龙。"]),
+  });
+
+  assert.equal(included.mode, "visible");
+  assert.equal(excluded.mode, "none");
+  assert.doesNotMatch(buildHumanPresenceNegativePrompt(included), /(?:^|, )people(?:,|$)/);
 });
 
 test("human presence policy honors the latest user exclusion and VisualBrief mustAvoid", () => {

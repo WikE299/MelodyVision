@@ -127,6 +127,8 @@ const COPY = {
     stageReady: "共同画面已经聚拢",
     finalSupplementPlaceholder: "还想补充的话，写在这里",
     saveSupplement: "补充这句",
+    finalSummaryTitle: "我们共同形成的画面",
+    reviseFinalImage: "补充或修改",
     directGenerate: "直接生成 →",
     generate: "生成画作 →",
     generating: "正在把共同听见的画面聚拢成画作",
@@ -214,6 +216,8 @@ const COPY = {
     stageReady: "The shared image has converged",
     finalSupplementPlaceholder: "Add one last detail if you wish",
     saveSupplement: "Add This Note",
+    finalSummaryTitle: "The image we formed together",
+    reviseFinalImage: "Add or revise",
     directGenerate: "Generate Now →",
     generate: "Generate Artwork →",
     generating: "Gathering what you heard together into an artwork",
@@ -882,6 +886,7 @@ export default function ListenPage() {
     selectedChars[0]?.id || ""
   );
   const [userNote, setUserNote] = useState("");
+  const [showFinalEdit, setShowFinalEdit] = useState(false);
   const [pendingUserMessage, setPendingUserMessage] = useState<{ id: string; content: string } | null>(null);
   const [submittingUserNote, setSubmittingUserNote] = useState(false);
   const [userNoteError, setUserNoteError] = useState("");
@@ -1082,7 +1087,7 @@ export default function ListenPage() {
       const response = await fetch("/api/conversation/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationState: state, musicAnalysis }),
+        body: JSON.stringify({ conversationState: state, musicAnalysis, visualBrief: JSON.parse(sessionStorage.getItem("visualBrief") || "null") }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) throw new Error("Conversation stream failed");
@@ -1114,6 +1119,10 @@ export default function ListenPage() {
           turnInFlightRef.current = false;
           turnAbortRef.current = null;
           persistConversationState(event.state);
+          if (event.visualBrief) {
+            setVisualBrief(event.visualBrief);
+            sessionStorage.setItem("visualBrief", JSON.stringify(event.visualBrief));
+          }
           recordExperimentEvent("guided-turn-completed", "/listen", {
             trialId: event.state.trialId,
             condition: event.state.condition,
@@ -1304,11 +1313,14 @@ export default function ListenPage() {
       return;
     }
     const submittingFinalSupplement = Boolean(
-      isReflective &&
-      conversationState.completedUserRounds === 1 &&
-      hasAllSelectedMusicianComments(
-        conversationState.selectedMusicianIds,
-        allCommentsRef.current
+      conversationState.status === "ready-to-generate" ||
+      (
+        isReflective &&
+        conversationState.completedUserRounds === 1 &&
+        hasAllSelectedMusicianComments(
+          conversationState.selectedMusicianIds,
+          allCommentsRef.current
+        )
       )
     );
 
@@ -1330,7 +1342,10 @@ export default function ListenPage() {
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Conversation response failed");
+      if (!response.ok) {
+        console.error("Conversation response API failed:", data);
+        throw new Error(data.error || copy.userNoteFailed);
+      }
       const nextState = data.state as ConversationState;
       persistConversationState(nextState);
       if (
@@ -1373,6 +1388,7 @@ export default function ListenPage() {
           readiness: nextBrief.readiness.ready,
         });
       }
+      if (submittingFinalSupplement) setShowFinalEdit(false);
       setPendingUserMessage(null);
       setFailedSpeakerId("");
     } catch (error) {
@@ -1484,6 +1500,14 @@ export default function ListenPage() {
       conversationId: generationState.id,
       musicianCount: generationState.selectedMusicianIds.length,
       resonantMusicianIds: [...resonantComments],
+    });
+    recordExperimentEvent("visual-brief-confirmed", "/listen", {
+      trialId: generationState.trialId,
+      condition: generationState.condition,
+      conversationId: generationState.id,
+      visualBriefId: visualBrief?.id || null,
+      visualBriefVersion: visualBrief?.version || null,
+      completedUserRounds: generationState.completedUserRounds,
     });
 
     try {
@@ -1672,6 +1696,13 @@ export default function ListenPage() {
     conversationState?.phase === "ready"
   );
   const generationReady = conversationReady;
+  const canAddFinalSupplement = Boolean(
+    generationReady &&
+    conversationState &&
+    (conversationState.condition === "multi_agent"
+      ? !conversationState.finalAmendmentMessageId
+      : conversationState.completedUserRounds < conversationState.turnPolicy.maxUserRounds)
+  );
   const reflectiveCommentsReady = hasAllSelectedMusicianComments(
     selectedChars.map((character) => character.id),
     allComments
@@ -1756,6 +1787,16 @@ export default function ListenPage() {
     copy.generationStages.length - 1,
     Math.floor((Math.max(generationProgress, 1) / 100) * copy.generationStages.length)
   );
+  const finalVisualSummary = visualBrief
+    ? [
+        visualBrief.fields.subject.value,
+        visualBrief.fields.space.value,
+        Array.isArray(visualBrief.fields.palette.value)
+          ? visualBrief.fields.palette.value.join("、")
+          : visualBrief.fields.palette.value,
+        visualBrief.fields.personalMeaning.value,
+      ].filter((value): value is string => typeof value === "string" && value.trim().length > 0).join("。")
+    : "";
 
   useEffect(() => {
     const conversationId = conversationState?.id || "";
@@ -2159,6 +2200,8 @@ export default function ListenPage() {
           {!isReflective && (
             <>
           <aside
+            aria-hidden={!chatOpen}
+            inert={!chatOpen}
             className={`absolute left-1/2 z-[90] min-h-0 overflow-hidden border border-[#9f6f45]/48 bg-[#1d1923]/94 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur transition-[opacity,transform] duration-500 ${
               hasUserContribution
                 ? "top-4 h-[min(300px,42vh)] w-[min(780px,76vw)]"
@@ -2320,14 +2363,64 @@ export default function ListenPage() {
               {userNoteError && <p className="mt-2 text-xs text-[#efb6a5]">{userNoteError}</p>}
               {generationError && <p className="mt-2 text-xs text-[#efb6a5]">{generationError}</p>}
               {hasUserContribution && generationReady && (
-                <button
-                  type="button"
-                  onClick={handleContinue}
-                  disabled={generationActionBlocked}
-                  className="mt-auto flex h-10 w-full shrink-0 items-center justify-center border border-[#ffd083]/82 bg-[#674536]/94 px-5 text-sm font-semibold text-[#fff0d2] shadow-[0_0_28px_rgba(255,194,103,0.28)] transition hover:bg-[#77503c] disabled:cursor-not-allowed disabled:border-[#735844]/35 disabled:bg-[#2a242d] disabled:text-[#806f61] disabled:shadow-none"
-                >
-                  {copy.generate}
-                </button>
+                <div className="mt-auto space-y-2 pt-3">
+                  <div className="border border-[#9f7655]/38 bg-[#18151c]/66 px-3 py-2.5">
+                    <p className="text-[10px] font-semibold tracking-[0.1em] text-[#d9ac79]">
+                      {copy.finalSummaryTitle}
+                    </p>
+                    <p className="mt-1 max-h-24 overflow-y-auto pr-1 text-xs leading-relaxed text-[#e6d0b7]">
+                      {finalVisualSummary || hostControlText}
+                    </p>
+                  </div>
+                  {showFinalEdit && canAddFinalSupplement && (
+                    <div className="flex items-center gap-2 border border-[#f1bd76]/62 bg-[#17141b]/76 px-3 py-2">
+                      <textarea
+                        value={userNote}
+                        onChange={(event) => {
+                          setUserNote(event.target.value);
+                          setUserNoteError("");
+                        }}
+                        onKeyDown={(event) => {
+                          if (!shouldSubmitOnEnter(event)) return;
+                          event.preventDefault();
+                          void handleSubmitUserNote();
+                        }}
+                        placeholder={copy.finalSupplementPlaceholder}
+                        rows={1}
+                        aria-keyshortcuts="Enter"
+                        className="h-8 min-w-0 flex-1 resize-none bg-transparent text-sm leading-8 text-[#ffe3bd] outline-none placeholder:text-[#9f8068]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSubmitUserNote}
+                        disabled={!userNote.trim() || submittingUserNote}
+                        className="h-8 shrink-0 border border-[#ffd083]/70 bg-[#604331] px-3 text-xs font-semibold text-[#fff0d2] disabled:opacity-35"
+                      >
+                        {copy.saveSupplement}
+                      </button>
+                    </div>
+                  )}
+                  <div className={`grid gap-2 ${canAddFinalSupplement ? "grid-cols-2" : "grid-cols-1"}`}>
+                    {canAddFinalSupplement && (
+                      <button
+                        type="button"
+                        onClick={() => setShowFinalEdit((current) => !current)}
+                        disabled={generationActionBlocked}
+                        className="flex h-10 items-center justify-center border border-[#9f7655]/56 bg-[#2c252e] px-3 text-xs font-semibold text-[#e5c39e] transition hover:border-[#ffd083]/70 hover:text-[#ffe7c3] disabled:opacity-35"
+                      >
+                        {copy.reviseFinalImage}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleContinue}
+                      disabled={generationActionBlocked}
+                      className="flex h-10 items-center justify-center border border-[#ffd083]/82 bg-[#674536]/94 px-3 text-xs font-semibold text-[#fff0d2] shadow-[0_0_28px_rgba(255,194,103,0.22)] transition hover:bg-[#77503c] disabled:opacity-35"
+                    >
+                      {copy.directGenerate}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
             </div>

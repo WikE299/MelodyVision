@@ -25,9 +25,7 @@ export function createReflectivePlan(
     userInvitation: isOpening
       ? "此刻，这段音乐让你想到什么？"
       : guidance.question,
-    currentGoal: goal,
-    sentenceStarters: [],
-    source: "deterministic-fallback",
+    source: "deterministic",
     profileVersion: FACILITATOR_PROFILE_VERSION,
   };
 }

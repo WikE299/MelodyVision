@@ -17,7 +17,12 @@
     "test:conversation": "node --experimental-strip-types --test tests/conversation-state-machine.test.ts tests/conversation-stream.test.ts",
     "test:visual-scribe": "node --experimental-strip-types --test tests/visual-scribe.test.ts",
     "test:prompt-director": "node --experimental-strip-types --test tests/prompt-director-v2.test.ts",
-    "test:research-data": "node --experimental-strip-types --test tests/export-auth.test.ts"
+    "test:research-data": "node --experimental-strip-types --test tests/export-auth.test.ts",
+    "release": "node scripts/release.mjs",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "release:status": "node scripts/release.mjs status",
+    "release:pr": "node scripts/release.mjs pr",
+    "release:production": "node scripts/release.mjs production"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

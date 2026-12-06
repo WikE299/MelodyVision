@@ -1,0 +1,7 @@
+interface:
+  display_name: "MelodyVision Release"
+  short_description: "Cost-aware PR and production release automation"
+  default_prompt: "Use $melodyvision-release to publish and verify the current MelodyVision change."
+
+policy:
+  allow_implicit_invocation: true

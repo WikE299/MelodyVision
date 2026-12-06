@@ -339,6 +339,24 @@ function annotationIsAnalysisEligible(annotation: ResearchDataAnnotation): boole
     && annotation.classification !== "excluded";
 }
 
+export function isResearchTestParticipantId(value: string): boolean {
+  const participantId = value.trim().toLowerCase();
+  return participantId === "1111"
+    || /(^|[-_])(e2e|test)(?:[-_]|\d|$)/.test(participantId);
+}
+
+export function isReportableResearchTrial(
+  trial: ResearchTrialRecord
+): boolean {
+  return !(
+    isResearchTestParticipantId(trial.participantId)
+    || !trial.analysisEligible
+    || trial.trashed
+    || !trial.questionnaireComplete
+    || !trial.generationComplete
+  );
+}
+
 function latest(records: RawRecord[]): RawRecord | null {
   return records.reduce<RawRecord | null>((selected, candidate) => {
     if (!selected) return candidate;
@@ -701,9 +719,6 @@ function buildTrial(
   }
   if (text(trial.status) === "completed" && !questionnaireComplete) {
     issues.push(issue(trialId, "incomplete_questionnaire", "Trial 已完成但问卷不完整"));
-  }
-  if (protocolVersion !== CURRENT_STUDY_PROTOCOL_VERSION) {
-    issues.push(issue(trialId, "legacy_protocol", `历史协议：${protocolVersion}`));
   }
   if (trialRuns.length > 0 && !text(trial.co_created_run_id) && coCreatedRun) {
     issues.push(issue(trialId, "unlinked_co_created_run", "共创作品未写入 Trial 外键"));

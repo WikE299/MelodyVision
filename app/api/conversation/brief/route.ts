@@ -4,9 +4,11 @@ import { parseConversationState } from "@/lib/conversation";
 import { formatMusicContext } from "@/lib/prompts/system";
 import { parseVisualBrief } from "@/lib/visual-brief";
 import { insertVisualBriefVersion } from "@/lib/db/research-data";
+import { isNonPersistentAcceptanceRequest } from "@/lib/acceptance-request";
 
 export async function POST(request: NextRequest) {
   try {
+    const skipPersistence = isNonPersistentAcceptanceRequest(request);
     const body = await request.json() as Record<string, unknown>;
     const state = parseConversationState(body.conversationState);
     if (state.turnOwner !== "user" || !["awaiting-user", "ready-to-generate"].includes(state.status)) {
@@ -44,9 +46,9 @@ export async function POST(request: NextRequest) {
       fallback: result.fallback,
       validationErrors: result.validationErrors,
     };
-    await insertVisualBriefVersion({ trialId: state.trialId, sessionId: state.sessionId, brief: result.brief, meta }).catch((error) => {
-      console.error("VisualBrief persistence failed:", error);
-    });
+    if (!skipPersistence) {
+      await insertVisualBriefVersion({ trialId: state.trialId, sessionId: state.sessionId, brief: result.brief, meta });
+    }
 
     return Response.json({
       visualBrief: result.brief,

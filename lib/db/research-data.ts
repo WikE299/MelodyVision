@@ -107,22 +107,13 @@ export async function getConversationRecoveryForTrial(trialId: string): Promise<
   visualBrief: VisualBrief | null;
 } | null> {
   const database = await getDatabase();
-  const [snapshotRows, briefRows] = await Promise.all([
-    database.prepare(`
+  const snapshotRows = await database.prepare(`
       SELECT state_json
       FROM conversation_snapshots
       WHERE trial_id = ?
       ORDER BY created_at DESC
       LIMIT 1
-    `).all(trialId),
-    database.prepare(`
-      SELECT brief_json
-      FROM visual_brief_versions
-      WHERE trial_id = ?
-      ORDER BY version DESC, created_at DESC
-      LIMIT 1
-    `).all(trialId),
-  ]);
+    `).all(trialId);
   const snapshot = snapshotRows[0];
   if (!snapshot) return null;
 
@@ -136,9 +127,24 @@ export async function getConversationRecoveryForTrial(trialId: string): Promise<
   };
   const state = parse(snapshot.state_json);
   if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const typedState = state as ConversationState;
+  const briefRows = typedState.visualBriefRef
+    ? await database.prepare(`
+      SELECT brief_json
+      FROM visual_brief_versions
+      WHERE trial_id = ? AND brief_id = ? AND version = ?
+      LIMIT 1
+    `).all(trialId, typedState.visualBriefRef.id, typedState.visualBriefRef.version)
+    : await database.prepare(`
+      SELECT brief_json
+      FROM visual_brief_versions
+      WHERE trial_id = ?
+      ORDER BY version DESC, created_at DESC
+      LIMIT 1
+    `).all(trialId);
   const visualBrief = parse(briefRows[0]?.brief_json);
   return {
-    state: state as ConversationState,
+    state: typedState,
     visualBrief: visualBrief && typeof visualBrief === "object" && !Array.isArray(visualBrief)
       ? visualBrief as VisualBrief
       : null,

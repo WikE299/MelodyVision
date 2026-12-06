@@ -2,9 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,8 +12,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    name: Classify release scope
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      node: ${{ steps.scope.outputs.node }}
+      python: ${{ steps.scope.outputs.python }}
+      migrations: ${{ steps.scope.outputs.migrations }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            node scripts/classify-release.mjs \
+              --base "origin/${{ github.base_ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            node scripts/classify-release.mjs \
+              --base "HEAD^" \
+              --two-dot \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
   node:
     name: Node validation
+    needs: classify
+    if: needs.classify.outputs.node == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -51,6 +83,8 @@ jobs:
 
   python:
     name: Python audio validation
+    needs: classify
+    if: needs.classify.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -85,6 +119,8 @@ jobs:
 
   migrations:
     name: Migration validation
+    needs: classify
+    if: needs.classify.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:

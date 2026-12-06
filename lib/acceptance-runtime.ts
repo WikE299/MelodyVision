@@ -28,8 +28,14 @@ import {
   type QuestionnaireResponse,
   type StudyQuestionnaireProgress,
 } from "./questionnaires";
+import {
+  QUICK_ACCEPTANCE_HEADER,
+  QUICK_ACCEPTANCE_HEADER_VALUE,
+  shouldUseRealAcceptanceService,
+} from "./acceptance-request";
 
 const MODE_KEY = "melodyvisionAcceptanceMode";
+const QUICK_REAL_KEY = "melodyvisionQuickRealServices";
 const STATE_KEY = "melodyvisionAcceptanceState";
 const RUNTIME_MARKER = "__melodyvisionAcceptanceFetchInstalled";
 const DEVICE_SESSION_ID = "acceptance-device-session";
@@ -37,12 +43,12 @@ const STUDY_SESSION_ID = "acceptance-study-session";
 const PARTICIPANT_ID = "ACCEPTANCE-TEST";
 
 const CO_CREATED_IMAGES = [
-  "/generated/02f50940-e556-4da6-8447-f20448d3fe35.png",
-  "/generated/d147c240-ac74-4520-bd58-981a5fceda3c.png",
+  "/formative-study/imagination-1.webp",
+  "/formative-study/imagination-2.webp",
 ] as const;
 const BASELINE_IMAGES = [
   "/preview/cinema-landscape.jpg",
-  "/generated/0885af38-91ce-4257-af33-de10f634d0db.png",
+  "/formative-study/imagination-3.webp",
 ] as const;
 
 const MOCK_COMMENTS: Record<string, string> = {
@@ -133,11 +139,16 @@ export function isAcceptanceMode(): boolean {
   return typeof window !== "undefined" && sessionStorage.getItem(MODE_KEY) === "1";
 }
 
-export function resetAcceptanceRuntime() {
+export function resetAcceptanceRuntime(realServices = false) {
   if (typeof window === "undefined") return;
   sessionStorage.clear();
   sessionStorage.setItem(MODE_KEY, "1");
+  if (realServices) sessionStorage.setItem(QUICK_REAL_KEY, "1");
   writeState(emptyState());
+}
+
+function isQuickRealAcceptanceMode(): boolean {
+  return typeof window !== "undefined" && sessionStorage.getItem(QUICK_REAL_KEY) === "1";
 }
 
 export function acceptanceExperimentSessionId(): string | null {
@@ -303,14 +314,18 @@ function progressPayload(state: AcceptanceState) {
   });
   const nextStep = progress.nextStep;
   if (nextStep?.runId) {
-    const generation = Object.values({ ...state.coCreated, ...state.baselines })
+    const generation = [...Object.values(state.coCreated), ...Object.values(state.baselines)]
       .find((item) => item.runId === nextStep.runId);
     if (generation) nextStep.imageUrl = generation.imageUrl;
   }
   return { participantId: state.session.participantId, progress };
 }
 
-function readyBrief(state: ConversationState, content: string): VisualBrief {
+function readyBrief(
+  state: ConversationState,
+  content: string,
+  previous?: VisualBrief | null
+): VisualBrief {
   const empty = createEmptyVisualBrief({
     conversationId: state.id,
     musicProfileId: state.musicProfileId,
@@ -322,7 +337,7 @@ function readyBrief(state: ConversationState, content: string): VisualBrief {
     sourceId: latestUser.id,
     excerpt: latestUser.content,
   }] : [];
-  const fields = {
+  const initialFields = {
     subject: { value: content || "一束穿过开阔空间的光", status: "confirmed" as const, sources: source },
     space: { value: "辽阔而有纵深的空间", status: "confirmed" as const, sources: source },
     composition: { value: "由远及近展开", status: "confirmed" as const, sources: source },
@@ -335,9 +350,19 @@ function readyBrief(state: ConversationState, content: string): VisualBrief {
     mustInclude: { value: ["远处的光"], status: "confirmed" as const, sources: source },
     mustAvoid: { value: ["拥挤的文字"], status: "confirmed" as const, sources: source },
   };
+  const fields = previous
+    ? {
+        ...previous.fields,
+        personalMeaning: {
+          value: content || previous.fields.personalMeaning.value,
+          status: "confirmed" as const,
+          sources: source,
+        },
+      }
+    : initialFields;
   return {
-    ...empty,
-    version: 1,
+    ...(previous || empty),
+    version: (previous?.version || 0) + 1,
     status: "ready",
     fields,
     readiness: calculateVisualBriefReadiness(fields),
@@ -398,6 +423,8 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin);
   const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
   const path = url.pathname;
+
+  if (isQuickRealAcceptanceMode() && shouldUseRealAcceptanceService(path)) return null;
 
   if (path === "/api/experiment/session") return json({ sessionId: DEVICE_SESSION_ID });
   if (path === "/api/experiment/event" || path === "/api/experiment/audio-analysis") {
@@ -465,7 +492,36 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     }
     const body = await bodyJson(input, init);
     const state = readState();
-    if (!state.session || !state.assignments) return json({ error: "Study session not found" }, 404);
+    if (!state.session || !state.assignments) {
+      if (body.mode !== "demo") return json({ error: "Study session not found" }, 404);
+      const sessionId = String(body.sessionId || DEVICE_SESSION_ID);
+      const existing = state.trials.find(
+        (item) => item.sessionId === sessionId && item.studySessionId === null
+      );
+      if (existing) return json({ trial: existing });
+      const condition = body.requestedCondition === "single_agent" ? "single_agent" : "multi_agent";
+      const trial: StudyTrial = {
+        id: `acceptance-quick-trial-${crypto.randomUUID()}`,
+        participantId: typeof body.participantId === "string" ? body.participantId : PARTICIPANT_ID,
+        sessionId,
+        studySessionId: null,
+        period: null,
+        stimulusId: "",
+        condition,
+        assignmentMethod: "demo_choice",
+        musicProfileId: String(body.musicProfileId || "acceptance-quick-profile"),
+        coCreatedRunId: null,
+        baselineRunId: null,
+        protocolVersion: CURRENT_STUDY_PROTOCOL_VERSION,
+        comparisonOrder: null,
+        status: "created",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      state.trials.push(trial);
+      writeState(state);
+      return json({ trial }, 201);
+    }
     const period = body.period === 2 ? 2 : 1;
     const existing = state.trials.find((item) => item.period === period);
     if (existing) return json({ trial: existing });
@@ -578,22 +634,36 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const body = await bodyJson(input, init);
     const current = body.conversationState as ConversationState;
     let next = recordUserMessage(current, String(body.content || ""));
-    const brief = readyBrief(next, String(body.content || ""));
+    const state = readState();
+    const brief = readyBrief(
+      next,
+      String(body.content || ""),
+      state.briefs[next.trialId] || null
+    );
     if (next.condition === "multi_agent") {
-      if (next.completedUserRounds >= 2 && next.selectedMusicianIds.every((id) => (next.musicianMemory[id]?.publicTurnCount || 0) > 0)) {
-        next = requestGeneration(next);
-      } else {
+      if (next.status !== "ready-to-generate") {
+        const converging = next.completedUserRounds >= 2;
+        if (converging) next = { ...next, phase: "convergence" };
+        const allMusiciansContributed = next.selectedMusicianIds.every(
+          (id) => (next.musicianMemory[id]?.publicTurnCount || 0) > 0
+        );
+        const speakerIds = next.completedUserRounds >= 2 && allMusiciansContributed
+          ? next.selectedMusicianIds.slice(0, 2)
+          : next.selectedMusicianIds;
         next = scheduleMusicianTurn(next, {
-          speakerIds: next.selectedMusicianIds,
-          stageSubtitle: "音乐家会沿着你的画面依次回应。",
-          userInvitation: "听完他们的回应后，再补上一点最想保留的画面。",
+          speakerIds,
+          stageSubtitle: converging
+            ? "音乐家会回应你的补充，并把共同画面收束起来。"
+            : "音乐家会沿着你的画面依次回应。",
+          userInvitation: converging
+            ? "你已回应音乐家的听法，检查共同画面后可以生成。"
+            : "这些听法里，哪一个接近你的画面？也可以直接说哪里不对。",
         });
       }
     } else {
       next = continueReflectiveListening(next, undefined, next.completedUserRounds >= 2);
     }
     next = { ...next, visualBriefRef: { id: brief.id, version: brief.version } };
-    const state = readState();
     state.conversations[next.trialId] = next;
     state.briefs[next.trialId] = brief;
     writeState(state);
@@ -637,8 +707,12 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const body = await bodyJson(input, init);
     const current = body.conversationState as ConversationState;
     const latestUser = [...current.messages].reverse().find((message) => message.role === "user");
-    const brief = readyBrief(current, latestUser?.content || "一片流动的开阔空间");
     const state = readState();
+    const brief = readyBrief(
+      current,
+      latestUser?.content || "一片流动的开阔空间",
+      state.briefs[current.trialId] || null
+    );
     state.briefs[current.trialId] = brief;
     writeState(state);
     return json({
@@ -661,8 +735,26 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const body = await bodyJson(input, init);
     const state = readState();
     const trial = state.trials.find((item) => item.id === body.trialId);
-    if (!trial) return json({ error: "Trial not found" }, 404);
     const role = body.generationRole === "direct_baseline" ? "direct_baseline" : "co_created";
+    if (!trial) {
+      if (role === "direct_baseline") return json({ error: "Trial not found" }, 404);
+      const result: GenerationResult = {
+        runId: "acceptance-co-created-quick",
+        imageUrl: CO_CREATED_IMAGES[0],
+        prompt: "预置共创提示词，仅用于本地快速验收。",
+        imageModel: "acceptance-fixture",
+        imageSize: "1696*960",
+      };
+      return json({
+        ...result,
+        trialId: String(body.trialId || ""),
+        generationRole: role,
+        sessionId: String(body.sessionId || DEVICE_SESSION_ID),
+        provider: "local-fixture",
+        model: "acceptance-fixture",
+        promptSource: "acceptance",
+      });
+    }
     const result = role === "direct_baseline"
       ? startBaseline(state, trial)
       : {
@@ -723,12 +815,22 @@ export function installAcceptanceRuntime() {
   if (window.location.pathname === "/acceptance" || window.location.search.includes("acceptance=1")) {
     sessionStorage.setItem(MODE_KEY, "1");
   }
+  if (window.location.search.includes("quick=1")) {
+    sessionStorage.setItem(QUICK_REAL_KEY, "1");
+  }
   if (!isAcceptanceMode()) return;
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const mocked = await mockFetch(input, init);
-    return mocked || nativeFetch(input, init);
+    if (mocked) return mocked;
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin);
+    if (!isQuickRealAcceptanceMode() || !shouldUseRealAcceptanceService(url.pathname)) {
+      return nativeFetch(input, init);
+    }
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    headers.set(QUICK_ACCEPTANCE_HEADER, QUICK_ACCEPTANCE_HEADER_VALUE);
+    return nativeFetch(input, { ...init, headers });
   };
   window[RUNTIME_MARKER] = true;
 }

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { audioCatalog, getAudioPlaybackUrl } from "@/lib/audio/catalog";
+import { audioCatalog, getAudioPlaybackUrl, getClearedPresetAudio } from "@/lib/audio/catalog";
 import { isSessionComparisonChoice, type StudyAudioChoice } from "@/lib/contracts";
 import { createRecoveryFacilitatorPlan } from "@/lib/conversation/recovery-plan";
 import {
@@ -32,6 +32,26 @@ function validAudioChoice(value: unknown): StudyAudioChoice | null {
     typeof candidate.name !== "string" || !candidate.name.trim() ||
     typeof candidate.playbackUrl !== "string" || !candidate.playbackUrl.trim()
   ) return null;
+  if (candidate.sourceKind === "preset") {
+    const catalogId = typeof candidate.catalogItemId === "string" ? candidate.catalogItemId.trim() : "";
+    const item = getClearedPresetAudio(catalogId);
+    if (!item || candidate.id !== `preset:${item.id}`) return null;
+    return {
+      id: `preset:${item.id}`,
+      sourceKind: "preset",
+      name: item.name,
+      artist: item.artist,
+      tags: item.tags,
+      source: item.source,
+      sourceUrl: item.sourceUrl,
+      playbackUrl: getAudioPlaybackUrl(item),
+      catalogItemId: item.id,
+      remoteSourceUrl: null,
+      fileName: `${item.name}${item.file.match(/\.[a-z0-9]+$/i)?.[0] || ".mp3"}`,
+      fileSize: 0,
+      mimeType: item.file.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg",
+    };
+  }
   return {
     id: candidate.id.trim().slice(0, 200),
     sourceKind: candidate.sourceKind!,

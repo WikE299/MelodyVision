@@ -111,6 +111,10 @@ export function parseConversationState(value: unknown): ConversationState {
     Number(value.consecutiveMusicianMessages) < 0 ||
     Number(value.consecutiveMusicianMessages) > Number(policy.maxConsecutiveMusicianMessages) ||
     typeof value.userCanInterrupt !== "boolean" ||
+    (value.finalAmendmentMessageId !== undefined &&
+      (typeof value.finalAmendmentMessageId !== "string" ||
+        value.condition !== "multi_agent" ||
+        value.messages.at(-1)?.id !== value.finalAmendmentMessageId)) ||
     typeof value.createdAt !== "string" ||
     typeof value.updatedAt !== "string"
   ) {

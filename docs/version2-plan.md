@@ -1,5 +1,7 @@
 # MelodyVision Version 2 改造计划
 
+> 历史实施计划。当前正式实验流程与协议以 `docs/version2-study-protocol.md` 和代码中的 `CURRENT_STUDY_PROTOCOL_VERSION` 为准；下列 V2-11/V2-12 状态不是当前发布状态。
+
 ## 1. 基线与目标
 
 - Version 1 稳定标签：`version1.0`

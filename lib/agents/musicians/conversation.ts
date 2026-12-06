@@ -65,6 +65,7 @@ ${formatMessages(ownMessages, musicianNames)}
 - 其他音乐家已经提出：${otherMusicianMessages.length ? formatMessages(otherMusicianMessages, musicianNames) : "尚无其他音乐家公开发言。"}
 
 ## 本轮任务
+主持人交给你的具体讨论焦点：${conversationState.facilitator.speakerFocus?.[profile.id] || "回应用户刚才的画面与音乐中的一个具体关系"}。
 用 2-3 个自然连贯的短句、约 70-150 个中文字符完成发言：
 1. 必须继续回应当前共同对话，而不是重新给一份孤立乐评。
 2. 必须承接用户原话中的一个具体词、关系或感受；不要泛泛说“我同意”。

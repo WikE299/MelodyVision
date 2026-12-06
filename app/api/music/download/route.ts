@@ -1,6 +1,7 @@
 import { isAllowedJamendoAudioUrl } from "@/lib/audio/external-music";
 import {
   createAudioProxyResponse,
+  fetchUpstreamAudio,
   getUpstreamAudioHeaders,
 } from "@/lib/audio/jamendo-audio-proxy";
 
@@ -93,10 +94,7 @@ export async function GET(request: Request) {
   let audioRes: Response | null = null;
   let downloadError: unknown;
   try {
-    audioRes = await fetch(track.audiodownload, {
-      headers: getUpstreamAudioHeaders(request),
-      signal: AbortSignal.timeout(45_000),
-    });
+    audioRes = await fetchUpstreamAudio(track.audiodownload, getUpstreamAudioHeaders(request));
   } catch (error) {
     downloadError = error;
   }
@@ -108,10 +106,10 @@ export async function GET(request: Request) {
       const refreshedTrack = await getTrack(id);
       if (refreshedTrack?.audiodownload_allowed && refreshedTrack.audiodownload) {
         track = refreshedTrack;
-        audioRes = await fetch(refreshedTrack.audiodownload, {
-          headers: getUpstreamAudioHeaders(request),
-          signal: AbortSignal.timeout(45_000),
-        });
+        audioRes = await fetchUpstreamAudio(
+          refreshedTrack.audiodownload,
+          getUpstreamAudioHeaders(request)
+        );
       }
     } catch (error) {
       downloadError = error;

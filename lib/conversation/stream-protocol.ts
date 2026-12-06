@@ -1,4 +1,5 @@
 import type { ConversationState } from "../contracts/conversation-state.ts";
+import type { VisualBrief } from "../contracts/visual-brief.ts";
 
 export type ConversationStreamEvent =
   | { type: "meta"; speakerId: string; speakerName: string }
@@ -9,6 +10,7 @@ export type ConversationStreamEvent =
       comment: string;
       model: string;
       state: ConversationState;
+      visualBrief?: VisualBrief;
     }
   | { type: "error"; speakerId?: string; message: string };
 
