@@ -1,15 +1,15 @@
 # MelodyVision V2 Study Protocol
 
-Status: revised for implementation on 2026-09-22. The active protocol is `v2-20-single-agent-final-supplement`. It retains the spatial cues and streamlined questionnaires from V2-19, and adds one optional user supplement after every selected musician has responded in the Single condition. Participants may instead generate immediately. Earlier records remain readable and must be separated by protocol during analysis.
+Status: revised for pre-study review on 2026-12-06. The active protocol is `v2-22-host-scribe-dialogue`. It retains the streamlined questionnaires and the optional user supplement after the selected musicians respond in the reflective condition. The dialogue condition uses a model-driven host to schedule musician turns and invite the user, plus a separate visual scribe to record sourced visual evidence. Both paired images use a style decision derived from the same MusicProfile. Earlier records remain readable and must be separated by protocol during analysis.
 
 ## Research design
 
 The formal study uses a counterbalanced within-subject crossover design. Each participant experiences both interaction conditions with different music stimuli:
 
-- `multi_agent`: role-based, multi-perspective reflective co-creation with selected musicians.
-- `single_agent`: one visible co-creation guide using the same visual-articulation objective.
+- `multi_agent`: hosted dialogue with selected musicians, shared conversational context, and a visual scribe.
+- `single_agent`: reflective listening with the same selected musicians responding one by one to the user's initial image, followed by an optional user supplement. This historical enum name is retained for data compatibility; the current condition is not a single visible musician or a single-agent-only system.
 
-The study compares the two complete interaction designs. It does not isolate or claim a causal effect from agent count alone.
+The study compares the two complete interaction designs: hosted dialogue versus sequential musician reflections. Both conditions show musicians, so it does not isolate or claim a causal effect from agent count alone.
 
 After entering a participant ID, each participant chooses two different music tracks. The system counterbalances condition order and which selected track is paired with each condition. Participants do not choose a condition or bind a track to a condition themselves. Analysis must retain music identity as a covariate or random effect because the two conditions use different tracks within a participant.
 
@@ -22,8 +22,8 @@ The current formal experiment contains 17 questionnaire modules:
 1. Enter participant ID and choose two different music tracks.
 2. Complete the 8-item participant background questionnaire.
 3. Complete period 1 and generate the co-created artwork.
-4. Rate the co-created artwork with the 3-item image-alignment scale.
-5. Generate the paired Baseline, then rate it with the same 3-item scale.
+4. Open the co-created artwork evaluation, starting paired Baseline generation in the background, then rate the co-created artwork with the 3-item image-alignment scale.
+5. Review the paired Baseline when ready, then rate it with the same 3-item scale.
 6. Complete period 1 CSI, agency and ownership, SUS, Raw NASA-TLX, and manipulation check.
 7. Repeat steps 3-6 for period 2.
 8. Complete one session preference item with an optional reason and the CSI factor-weighting task.
@@ -33,9 +33,9 @@ The former six-item result-page feedback and three forced co-created/Baseline co
 
 ## Baseline timing
 
-Baseline generation starts only after the participant has submitted the 3-item image-alignment scale for the current co-created artwork. The participant then waits for the paired Baseline and completes the same three ratings for it.
+Baseline generation starts when the participant explicitly opens the co-created artwork evaluation, after the artwork has been generated and displayed. It runs while the participant rates the co-created artwork. The participant then waits for the paired Baseline only if it is still running, and completes the same three ratings for it.
 
-The server enforces this checkpoint using the completed `image_alignment` response linked to the co-created Run. A direct client request cannot bypass it. Baseline generation is idempotent per Trial and may be retried explicitly after a failure.
+The server enforces this checkpoint by requiring a completed co-created Run in a streamlined-protocol Trial. Normal page flow starts the job from the explicit evaluation action; a direct API caller with the Trial ID can request the same checkpoint, so this is a cost-control gate rather than proof of actual viewing. Baseline generation is idempotent per Trial and may be retried explicitly after a failure.
 
 ## Measures and scoring
 
@@ -69,4 +69,6 @@ The Supabase deployment must apply `supabase/migrations/20260812000000_integrate
 - V2-15 and earlier records continue to use former result-page evaluations and comparisons.
 - V2-16 and V2-17 retain their original 15-module integrated questionnaire sequence.
 - V2-18 uses the streamlined 17-module sequence and does not require legacy result-page ratings or comparisons.
+- V2-19 through V2-21 remain readable under their original protocol labels.
+- V2-22 identifies the revised Multi host/scribe dialogue and must not be pooled with V2-21 without an explicit analysis decision.
 - Research exports identify every record by protocol and questionnaire version; missing historical fields remain missing rather than being inferred or set to zero.

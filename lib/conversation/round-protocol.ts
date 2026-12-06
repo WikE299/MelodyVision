@@ -73,11 +73,14 @@ function fieldGapScore(brief: VisualBrief, key: VisualBriefFieldKey) {
   return 0;
 }
 
-export function goalForVisualBrief(
+export function orderedGoalsForVisualBrief(
   brief: VisualBrief | null | undefined,
   completedUserRounds: number
-): ConversationRoundGoal {
-  if (!brief) return goalForCompletedRounds(completedUserRounds);
+): ConversationRoundGoal[] {
+  if (!brief) {
+    const first = goalForCompletedRounds(completedUserRounds);
+    return [first, ...ROUND_GOALS.filter((goal) => goal !== first)];
+  }
 
   const rotation = Math.min(Math.max(completedUserRounds, 0), ROUND_GOALS.length - 1);
   const slotStatus = new Map(
@@ -98,5 +101,12 @@ export function goalForVisualBrief(
       ) - (
         (ROUND_GOALS.indexOf(right) - rotation + ROUND_GOALS.length) % ROUND_GOALS.length
       );
-    })[0];
+    });
+}
+
+export function goalForVisualBrief(
+  brief: VisualBrief | null | undefined,
+  completedUserRounds: number
+): ConversationRoundGoal {
+  return orderedGoalsForVisualBrief(brief, completedUserRounds)[0];
 }

@@ -124,16 +124,18 @@ const HUMAN_EXPLICIT_FACE_PATTERN = /(?:清晰(?:的)?(?:人脸|面孔|五官)|�
 const HUMAN_VISIBLE_PATTERN = /(?:人物|人群|一个人(?!影)|两个人|几个人|一位(?:女孩|男孩|女性|男性|老人|少女|青年)|女孩|男孩|女人|男人|老人|孩子|儿童|母亲|父亲|母女|父子|父女|母子|情侣|夫妻|舞者|行人|旅人|\bperson\b|\bpeople\b|\bhuman\b|\bwoman\b|\bman\b|\bgirl\b|\bboy\b|\bchild(?:ren)?\b|\bdancer\b|\bcouple\b|\bcrowd\b|\bportrait\b)/i;
 const HUMAN_PAIR_PATTERN = /(?:两个人|两人|情侣|夫妻|母女|父子|一对|\btwo (?:people|figures|persons)\b|\bcouple\b|\bpair\b)/i;
 const HUMAN_GROUP_PATTERN = /(?:人群|众人|许多人|一群人|多人|\bcrowd\b|\bgroup of people\b|\bmany people\b)/i;
+const HUMAN_ROLE_PATTERN = /(?:骑士|士兵|武士|\bknight\b|\bsoldier\b|\bwarrior\b)/i;
+const HUMAN_ROLE_EXCLUSION_PATTERN = /(?:不要|不想|不需要|避免|排除|禁止|不能|没有|无)[^。；，,.!?]{0,16}(?:骑士|士兵|武士)|(?:no|without|avoid|exclude|remove|do not (?:show|include|add))[^.!?,;]{0,24}(?:knight|soldier|warrior)/i;
 
 function hasHumanReference(value: string): boolean {
-  return HUMAN_REFERENCE_PATTERN.test(value);
+  return HUMAN_REFERENCE_PATTERN.test(value) || HUMAN_ROLE_PATTERN.test(value);
 }
 
 function classifyHumanText(value: string): HumanPresenceMode | null {
-  if (!value.trim() || HUMAN_EXCLUSION_PATTERN.test(value)) return null;
+  if (!value.trim() || HUMAN_EXCLUSION_PATTERN.test(value) || HUMAN_ROLE_EXCLUSION_PATTERN.test(value)) return null;
   if (HUMAN_EXPLICIT_FACE_PATTERN.test(value)) return "visible";
   if (HUMAN_IMPLIED_PATTERN.test(value)) return "implied";
-  if (HUMAN_VISIBLE_PATTERN.test(value)) return "visible";
+  if (HUMAN_VISIBLE_PATTERN.test(value) || HUMAN_ROLE_PATTERN.test(value)) return "visible";
   return null;
 }
 
@@ -144,7 +146,7 @@ function extractLatestHumanDirective(value: string): {
   let latest: { excluded: boolean; mode: HumanPresenceMode | null } | null = null;
   const clauses = value.split(/(?:[。；，,.!?\n]+|但是|不过|然而|改成|还是)/).filter(Boolean);
   for (const clause of clauses) {
-    const excluded = HUMAN_EXCLUSION_PATTERN.test(clause);
+    const excluded = HUMAN_EXCLUSION_PATTERN.test(clause) || HUMAN_ROLE_EXCLUSION_PATTERN.test(clause);
     const mode = classifyHumanText(clause);
     if (excluded || mode) latest = { excluded, mode };
   }

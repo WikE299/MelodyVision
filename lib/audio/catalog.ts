@@ -246,3 +246,7 @@ export function searchAudioCatalog(query: string): AudioCatalogItem[] {
 export function getAudioPlaybackUrl(item: AudioCatalogItem): string {
   return `/api/audio/preset/${encodeURIComponent(item.id)}`;
 }
+
+export function getClearedPresetAudio(id: string): AudioCatalogItem | null {
+  return audioCatalog.find((item) => item.id === id && item.publicUseStatus === "cleared") || null;
+}

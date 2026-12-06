@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyLockedStyleDecision,
   createCatalogStyleDecision,
   selectFallbackStyleDecision,
   STYLE_CATALOG,
@@ -69,6 +70,22 @@ test("locked trial style cannot be replaced by another valid style", () => {
     lockedDecision: locked,
   });
   assert.ok(errors.includes("styleDecision does not match the locked trial style"));
+});
+
+test("the server restores the trial style before validating a director draft", () => {
+  const locked = createCatalogStyleDecision(STYLE_CATALOG[3], ["music:rhythm.beatStrength=0.9"]);
+  const modelStyle = { ...locked, confidence: 0.8, adaptation: "Reinterpreted for the scene." };
+  const finalPrompt = `A new scene using ${locked.executionKeywords.slice(0, 3).join(", ")}.`;
+  const normalized = applyLockedStyleDecision({ styleDecision: modelStyle, finalPrompt }, locked);
+
+  assert.deepEqual(normalized.styleDecision, locked);
+  assert.deepEqual(validateStyleExecution({
+    decision: normalized.styleDecision,
+    finalPrompt: normalized.finalPrompt,
+    negativePrompt: locked.avoid.join(", "),
+    lockedDecision: locked,
+  }), []);
+  assert.notEqual(normalized.styleDecision, modelStyle);
 });
 
 test("deterministic fallback reacts to music evidence instead of one default style", () => {

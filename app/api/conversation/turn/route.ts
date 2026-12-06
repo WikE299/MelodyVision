@@ -14,14 +14,19 @@ import {
   SINGLE_GUIDE_ID,
 } from "@/lib/agents/single-guide";
 import { streamLLM } from "@/lib/llm";
+import { runFacilitatorAgent } from "@/lib/agents/facilitator";
+import { runVisualScribeAgent } from "@/lib/agents/visual-scribe";
+import { parseVisualBrief } from "@/lib/visual-brief";
 import { formatMusicContext } from "@/lib/prompts/system";
 import {
   encodeConversationStreamEvent,
+  applyHostInvitation,
   parseConversationState,
   recordGuideMessage,
   recordMusicianMessage,
 } from "@/lib/conversation";
-import { insertConversationSnapshot } from "@/lib/db/research-data";
+import { insertConversationSnapshot, insertVisualBriefVersion } from "@/lib/db/research-data";
+import { isNonPersistentAcceptanceRequest } from "@/lib/acceptance-request";
 
 function createInitialTextFilter(displayName: string) {
   let buffer = "";
@@ -56,6 +61,7 @@ function createInitialTextFilter(displayName: string) {
 export async function POST(request: NextRequest) {
   let state: ConversationState;
   try {
+    const skipPersistence = isNonPersistentAcceptanceRequest(request);
     const body = await request.json() as Record<string, unknown>;
     state = parseConversationState(body.conversationState);
     const isSingle = state.condition === "single_agent";
@@ -137,18 +143,45 @@ export async function POST(request: NextRequest) {
           if (!usable) {
             throw new Error("Agent returned an empty or incomplete streamed turn");
           }
-          const nextState = isSingle
+          let nextState = isSingle
             ? recordGuideMessage(state, { speakerId, content: comment })
             : recordMusicianMessage(state, { speakerId, content: comment });
-          await insertConversationSnapshot(nextState, isSingle ? "guide-turn-completed" : "musician-turn-completed").catch((error) => {
-            console.error("Conversation turn snapshot failed:", error);
-          });
+          let updatedBrief;
+          if (!isSingle && nextState.turnOwner === "user") {
+            const previousBrief = parseVisualBrief(body.visualBrief);
+            const scribe = await runVisualScribeAgent({
+              conversationState: nextState,
+              previousBrief,
+              musicContext,
+            });
+            updatedBrief = scribe.brief;
+            const host = await runFacilitatorAgent({
+              state: nextState,
+              visualBrief: updatedBrief,
+              musicContext,
+              musicianIdentities: Object.fromEntries(state.selectedMusicianIds.map((id) => [id, getMusicianAgentProfile(id)?.identityContext || id])),
+            }, "after_musicians");
+            nextState = applyHostInvitation(nextState, host.userInvitation);
+            nextState = { ...nextState, visualBriefRef: { id: updatedBrief.id, version: updatedBrief.version } };
+            if (!skipPersistence) {
+              await insertVisualBriefVersion({
+                trialId: state.trialId,
+                sessionId: state.sessionId,
+                brief: updatedBrief,
+                meta: { model: scribe.model, attempts: scribe.attempts, profileVersion: scribe.profileVersion, fallback: scribe.fallback, validationErrors: scribe.validationErrors },
+              });
+            }
+          }
+          if (!skipPersistence) {
+            await insertConversationSnapshot(nextState, isSingle ? "guide-turn-completed" : "musician-turn-completed");
+          }
           controller.enqueue(encoder({
             type: "complete",
             speakerId,
             comment,
             model,
             state: nextState,
+            ...(updatedBrief ? { visualBrief: updatedBrief } : {}),
           }));
         } catch (error) {
           if (!request.signal.aborted) {

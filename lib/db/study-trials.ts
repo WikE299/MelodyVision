@@ -17,6 +17,7 @@ import {
   styleDecisionsEqual,
   type StyleDecision,
 } from "../prompts/style-catalog.ts";
+import { isMusicOnlyStyleDecision } from "../prompts/style-matcher.ts";
 import { getDatabase } from "./index.ts";
 
 interface StudyTrialRow {
@@ -239,6 +240,35 @@ export async function setStudyTrialStyleDecision(
     await transaction.prepare(updateSql).run(serialized, new Date().toISOString(), id);
     const locked = await readStudyTrialStyleDecision(transaction, id);
     if (!locked) throw new Error("Study trial not found while locking style decision");
+    return locked;
+  });
+}
+
+export async function setStudyTrialMusicOnlyStyleDecision(
+  id: string,
+  decision: StyleDecision
+): Promise<StyleDecision> {
+  if (!isMusicOnlyStyleDecision(decision)) {
+    throw new Error("Cannot lock a style decision that is not music-only");
+  }
+  const database = await getDatabase();
+  return database.transaction(async (transaction) => {
+    const existing = await readStudyTrialStyleDecision(transaction, id, true);
+    if (isMusicOnlyStyleDecision(existing)) {
+      if (!styleDecisionsEqual(existing, decision)) {
+        throw new Error("Study trial music-only style is already locked to a different decision");
+      }
+      return existing;
+    }
+    const serialized = JSON.stringify(decision);
+    const updateSql = transaction.provider === "supabase"
+      ? "UPDATE study_trials SET style_decision_json = ?::jsonb, updated_at = ? WHERE id = ?"
+      : "UPDATE study_trials SET style_decision_json = ?, updated_at = ? WHERE id = ?";
+    await transaction.prepare(updateSql).run(serialized, new Date().toISOString(), id);
+    const locked = await readStudyTrialStyleDecision(transaction, id);
+    if (!locked || !isMusicOnlyStyleDecision(locked)) {
+      throw new Error("Study trial not found while locking music-only style decision");
+    }
     return locked;
   });
 }

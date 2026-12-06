@@ -10,9 +10,11 @@ import {
 } from "@/lib/conversation";
 import { insertConversationSnapshot } from "@/lib/db/research-data";
 import { formatMusicContext } from "@/lib/prompts/system";
+import { isNonPersistentAcceptanceRequest } from "@/lib/acceptance-request";
 
 export async function POST(request: NextRequest) {
   try {
+    const skipPersistence = isNonPersistentAcceptanceRequest(request);
     const body = await request.json() as Record<string, unknown>;
     const state = parseConversationState(body.conversationState);
     const speakerId = typeof body.speakerId === "string" ? body.speakerId.trim() : "";
@@ -47,9 +49,9 @@ export async function POST(request: NextRequest) {
       speakerId,
       content: result.comment,
     });
-    await insertConversationSnapshot(nextState, "reflective-comment-completed").catch((error) => {
-      console.error("Reflective comment snapshot failed:", error);
-    });
+    if (!skipPersistence) {
+      await insertConversationSnapshot(nextState, "reflective-comment-completed");
+    }
     return Response.json({
       state: nextState,
       comment: result.comment,

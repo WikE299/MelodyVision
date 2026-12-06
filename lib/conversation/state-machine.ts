@@ -27,6 +27,7 @@ export interface FacilitatedMusicianTurn {
   speakerIds: string[];
   stageSubtitle: string;
   userInvitation: string;
+  speakerFocus?: Record<string, string>;
 }
 
 function runtimeValues(runtime?: ConversationRuntime) {
@@ -70,16 +71,12 @@ export function allSelectedMusiciansContributed(state: ConversationState): boole
   );
 }
 
-export function canConvergeFromUserEvidence(
-  state: ConversationState,
-  visualBriefReady: boolean
-): boolean {
-  return (
-    state.condition === "multi_agent" &&
-    visualBriefReady &&
-    state.turnPolicy.userMayGenerateEarly &&
-    state.completedUserRounds >= 2 &&
-    allSelectedMusiciansContributed(state)
+export function hasMusicianReplyAfterLatestUser(state: ConversationState): boolean {
+  const latestUserSequence = state.messages
+    .filter((message) => message.role === "user")
+    .reduce((latest, message) => Math.max(latest, message.sequence), 0);
+  return latestUserSequence > 0 && state.messages.some(
+    (message) => message.role === "musician" && message.sequence > latestUserSequence
   );
 }
 
@@ -174,6 +171,7 @@ export function scheduleMusicianTurn(
     facilitator: {
       ...state.facilitator,
       pendingQuestion: turn.userInvitation,
+      speakerFocus: turn.speakerFocus,
     },
   };
 
@@ -398,13 +396,11 @@ export function recordMusicianMessage(
   if (!mustYield) return nextState;
 
   const musicianCoverageComplete = allSelectedMusiciansContributed(nextState);
-  const reachedRoundLimit =
-    musicianCoverageComplete && (
-      nextState.phase === "convergence" ||
-      nextState.completedUserRounds >= nextState.turnPolicy.maxUserRounds
-    );
-  const invitation = reachedRoundLimit
-    ? "这些画面线索已经聚拢，可以直接生成画作。"
+  const conversationRoundComplete =
+    musicianCoverageComplete &&
+    nextState.completedUserRounds >= 2;
+  const invitation = conversationRoundComplete
+    ? nextState.facilitator.pendingQuestion || "可以检查共同画面并决定生成。"
     : musicianCoverageComplete
       ? nextState.facilitator.pendingQuestion || "你听见了什么，又看见了怎样的画面？"
       : "还有音乐家尚未回应这幅画，请继续听完他们的声音。";
@@ -412,8 +408,8 @@ export function recordMusicianMessage(
   nextState = appendMessage(
     {
       ...nextState,
-      phase: reachedRoundLimit ? "ready" : "exploration",
-      status: reachedRoundLimit ? "ready-to-generate" : "awaiting-user",
+      phase: conversationRoundComplete ? "ready" : "exploration",
+      status: conversationRoundComplete ? "ready-to-generate" : "awaiting-user",
       turnOwner: "user",
     },
     {
@@ -432,10 +428,24 @@ export function recordMusicianMessage(
       ...nextState.facilitator,
       lastSubtitleMessageId: nextState.messages.at(-1)?.id,
       pendingQuestion: undefined,
-      askedQuestions: reachedRoundLimit
-        ? nextState.facilitator.askedQuestions
-        : [...nextState.facilitator.askedQuestions, invitation],
+      askedQuestions: nextState.facilitator.askedQuestions,
     },
+  };
+}
+
+export function applyHostInvitation(
+  state: ConversationState,
+  text: string
+): ConversationState {
+  if (state.condition !== "multi_agent" || state.turnOwner !== "user" || !["awaiting-user", "ready-to-generate"].includes(state.status)) {
+    throw new Error("Host invitation requires a completed musician round");
+  }
+  const last = state.messages.at(-1);
+  if (!last || last.role !== "facilitator") throw new Error("Host invitation has no subtitle to replace");
+  return {
+    ...state,
+    messages: [...state.messages.slice(0, -1), { ...last, content: text }],
+    facilitator: { ...state.facilitator, pendingQuestion: undefined },
   };
 }
 
@@ -496,25 +506,7 @@ export function recordUserMessage(
   }
 
   if (state.completedUserRounds >= state.turnPolicy.maxUserRounds) {
-    const finalNoteState = appendMessage(
-      state,
-      {
-        role: "user",
-        speakerId: "user",
-        content: content.trim(),
-        presentation: "speech-bubble",
-        sources: [],
-      },
-      runtime
-    );
-    return {
-      ...finalNoteState,
-      phase: "ready",
-      status: "ready-to-generate",
-      turnOwner: "user",
-      activeSpeakerIds: [],
-      queuedSpeakerIds: [],
-    };
+    throw new Error("The optional supplement has already been submitted");
   }
 
   const interrupted = state.turnOwner !== "user";
@@ -534,9 +526,12 @@ export function recordUserMessage(
     runtime
   );
 
+  const phase = completedUserRounds >= state.turnPolicy.maxUserRounds
+    ? "convergence"
+    : "exploration";
   return {
     ...nextState,
-    phase: completedUserRounds >= state.turnPolicy.maxUserRounds ? "convergence" : "exploration",
+    phase,
     status: "idle",
     turnOwner: "system",
     completedUserRounds,
@@ -549,6 +544,26 @@ export function recordUserMessage(
     },
     ...(interrupted ? { userCanInterrupt: state.turnPolicy.userMayInterrupt } : {}),
   };
+}
+
+export function recordFinalAmendment(
+  state: ConversationState,
+  content: string,
+  runtime?: ConversationRuntime
+): ConversationState {
+  if (state.condition !== "multi_agent" || state.phase !== "ready" || state.status !== "ready-to-generate" || state.turnOwner !== "user") {
+    throw new Error("A final amendment is only available after the multi-agent conversation");
+  }
+  if (state.finalAmendmentMessageId) throw new Error("The final amendment was already submitted");
+  if (!content.trim()) throw new Error("Final amendment cannot be empty");
+  const nextState = appendMessage(state, {
+    role: "user",
+    speakerId: "user",
+    content: content.trim(),
+    presentation: "speech-bubble",
+    sources: [],
+  }, runtime);
+  return { ...nextState, finalAmendmentMessageId: nextState.messages.at(-1)!.id };
 }
 
 export function requestUserTurn(
@@ -598,11 +613,24 @@ export function requestGeneration(
 ): ConversationState {
   const mayGenerateEarly =
     state.turnPolicy.userMayGenerateEarly &&
-    state.completedUserRounds >= 2;
+    state.completedUserRounds >= 1 &&
+    state.phase === "ready" &&
+    state.status === "ready-to-generate";
   const reflectiveDecisionComplete =
     state.condition === "single_agent" &&
     state.completedUserRounds >= 1 &&
     allSelectedMusiciansContributed(state);
+  const multiAgentDecisionComplete =
+    state.condition === "multi_agent" &&
+    state.completedUserRounds >= 2 &&
+    allSelectedMusiciansContributed(state) &&
+    state.phase === "ready" &&
+    state.status === "ready-to-generate" &&
+    (hasMusicianReplyAfterLatestUser(state) ||
+      (Boolean(state.finalAmendmentMessageId) && state.messages.at(-1)?.id === state.finalAmendmentMessageId));
+  if (state.condition === "multi_agent" && !multiAgentDecisionComplete) {
+    throw new Error("Multi-agent conversation requires musician responses to the latest user message before generation");
+  }
   if (!mayGenerateEarly && state.phase !== "ready" && !reflectiveDecisionComplete) {
     throw new Error("Conversation is not ready to generate");
   }

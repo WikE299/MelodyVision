@@ -61,8 +61,17 @@ export function assessVisualBriefSlots(
       (fieldKey) => fields[fieldKey].status === "confirmed" && fields[fieldKey].value !== null
     );
     const conflicted = slotFields.some((fieldKey) => fields[fieldKey].status === "conflicted");
+    const meaningConfirmed =
+      key === "meaning" &&
+      [fields.atmosphere, fields.personalMeaning].some(
+        (field) => field.status === "confirmed" && field.value !== null
+      );
     const status: VisualBriefSlotStatus = conflicted
       ? "conflicted"
+      : key === "meaning" && meaningConfirmed
+        ? "filled"
+        : key === "meaning" && presentFields.length > 0
+          ? "partial"
       : confirmedFields.length > 0
         ? "filled"
         : presentFields.length > 0

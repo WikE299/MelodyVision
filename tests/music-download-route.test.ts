@@ -4,6 +4,7 @@ import test from "node:test";
 import { getExternalMusicPlaybackUrl } from "../lib/audio/external-music.ts";
 import {
   createAudioProxyResponse,
+  fetchUpstreamAudio,
   getUpstreamAudioHeaders,
 } from "../lib/audio/jamendo-audio-proxy.ts";
 
@@ -41,4 +42,26 @@ test("music download streams audio and forwards range requests", async () => {
   assert.equal(response.headers.get("vary"), "Range");
   assert.match(response.headers.get("cache-control") || "", /s-maxage=86400/);
   assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3, 4]);
+});
+
+test("music download retries a transient upstream failure", async () => {
+  let calls = 0;
+  const response = await fetchUpstreamAudio(
+    "https://example.test/audio.mp3",
+    new Headers({ Accept: "audio/mpeg" }),
+    {
+      fetchImpl: (async () => {
+        calls += 1;
+        if (calls === 1) throw new TypeError("temporary TLS failure");
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "content-type": "audio/mpeg" },
+        });
+      }) as typeof fetch,
+      wait: async () => undefined,
+    }
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(response.status, 200);
 });

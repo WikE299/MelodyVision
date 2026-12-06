@@ -173,12 +173,13 @@ export function selectFallbackStyleDecision(source: unknown): StyleDecision {
     { id: "live_action_cinema", terms: ["realistic", "concrete scene", "narrative", "写实", "现实", "具体场景"] },
     { id: "expressive_oil", terms: ["rough", "complex", "heavy", "dynamic", "粗粝", "复杂", "厚重", "动态"] },
   ];
-  let winner = { id: "expressive_oil", score: 0 };
+  let winner = { id: "", score: 0 };
   for (const rule of rules) {
     const score = rule.terms.reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
     if (score > winner.score) winner = { id: rule.id, score };
   }
-  const card = getStyleCard(winner.id) || STYLE_CATALOG[0];
+  const fallbackIndex = [...text].reduce((sum, character) => sum + character.charCodeAt(0), 0) % STYLE_CATALOG.length;
+  const card = getStyleCard(winner.id) || STYLE_CATALOG[fallbackIndex] || STYLE_CATALOG[0];
   return createCatalogStyleDecision(card, ["Deterministic fallback selected from the available source evidence."]);
 }
 
@@ -220,6 +221,13 @@ export function styleDecisionsEqual(left: StyleDecision, right: StyleDecision): 
     sameStringArray(left.executionKeywords, right.executionKeywords) &&
     sameStringArray(left.avoid, right.avoid)
   );
+}
+
+export function applyLockedStyleDecision<T extends { styleDecision: StyleDecision }>(
+  brief: T,
+  lockedDecision: StyleDecision | null
+): T {
+  return lockedDecision ? { ...brief, styleDecision: lockedDecision } : brief;
 }
 
 export function validateStyleExecution(params: {
