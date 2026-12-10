@@ -11,6 +11,7 @@ import {
 import { useRouter } from "next/navigation";
 import FlowHeader from "@/components/FlowHeader";
 import { getCharactersByIds, type Character } from "@/lib/characters";
+import type { CommentInfluence } from "@/lib/conversation/comment-feedback";
 import { getExperimentSessionId } from "@/lib/experiment-session";
 import { recordExperimentEvent } from "@/lib/experiment-events";
 import { startDirectBaseline } from "@/lib/experiment-trial-client";
@@ -1592,6 +1593,17 @@ export default function ResultPage() {
   const displayedAudioUrl = crossoverFinalPhase
     ? crossoverPeriodResult?.audioUrl || audioUrl
     : audioUrl;
+  const influenceRunId = !studyLocked && resultArtworkRole === "co_created"
+    ? crossoverFinalPhase && crossoverPeriodResult
+      ? crossoverPeriodResult.coCreated?.runId
+      : debugInfo?.meta?.runId
+    : null;
+  let commentInfluence: Array<CommentInfluence & { speakerId?: string }> = [];
+  if (showOverview && influenceRunId) {
+    try {
+      commentInfluence = JSON.parse(sessionStorage.getItem(`commentInfluence:${influenceRunId}`) || "[]");
+    } catch { /* Older runs have no comment influence record. */ }
+  }
   const displayedAudioName = crossoverFinalPhase
     ? crossoverPeriodResult?.musicName || audioName
     : audioName;
@@ -2178,7 +2190,19 @@ export default function ResultPage() {
                 <p className="flex justify-between gap-3"><span>{copy.modelStatus}</span><span>{debugInfo?.meta?.model || copy.generated}</span></p>
               </div>
               <div className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto border-t border-[#8f6b52]/34 pt-4 pr-1 text-xs text-[#d7b99b]">
-                {!hasRationale && <p>{copy.noRationale}</p>}
+                {commentInfluence.length > 0 && (
+                  <div>
+                    <p className="font-semibold text-[#ffe3bd]">{language === "zh" ? "点赞建议如何用于这幅画" : "How liked suggestions shaped this request"}</p>
+                    {commentInfluence.map(({ messageId, detail, speakerId }) => (
+                      <p key={messageId} className="mt-2 leading-relaxed break-words">
+                        {characters.find((character) => character.id === speakerId)?.name || ""} · {detail
+                          ? `${language === "zh" ? "写入生成要求" : "Requested detail"}: ${detail}`
+                          : language === "zh" ? "没有加入单独的画面细节" : "No separate visual detail was added"}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {!hasRationale && commentInfluence.length === 0 && <p>{copy.noRationale}</p>}
                 {userRationale.length > 0 && (
                   <div>
                     <p className="font-semibold text-[#ffe3bd]">{copy.userAnchor}</p>

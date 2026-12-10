@@ -1,6 +1,6 @@
 # MelodyVision V2 Study Protocol
 
-Status: revised for pre-study review on 2026-12-06. The active protocol is `v2-22-host-scribe-dialogue`. It retains the streamlined questionnaires and the optional user supplement after the selected musicians respond in the reflective condition. The dialogue condition uses a model-driven host to schedule musician turns and invite the user, plus a separate visual scribe to record sourced visual evidence. Both paired images use a style decision derived from the same MusicProfile. Earlier records remain readable and must be separated by protocol during analysis.
+The active protocol is `v2-23-comment-feedback`. It retains the streamlined questionnaires, reflective supplement, and hosted dialogue of V2-22. Both paths now record likes and dislikes by comment ID. At generation time, a like can contribute a secondary drawable detail and a dislike excludes that comment as an independent visual source. User-authored evidence takes precedence. Neither reaction is passed to the music-only Baseline.
 
 ## Research design
 
@@ -71,4 +71,5 @@ The Supabase deployment must apply `supabase/migrations/20260812000000_integrate
 - V2-18 uses the streamlined 17-module sequence and does not require legacy result-page ratings or comparisons.
 - V2-19 through V2-21 remain readable under their original protocol labels.
 - V2-22 identifies the revised Multi host/scribe dialogue and must not be pooled with V2-21 without an explicit analysis decision.
+- V2-23 identifies per-comment feedback; separate it from V2-22 in formal analyses. Do not switch versions during an active participant session.
 - Research exports identify every record by protocol and questionnaire version; missing historical fields remain missing rather than being inferred or set to zero.

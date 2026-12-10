@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { resolveCommentFeedback, validateCommentInfluence } from "@/lib/conversation/comment-feedback";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -563,6 +564,12 @@ function validatePromptDirectorBrief(
       errors: ["JSON parse failed"],
       warnings,
     };
+  }
+
+  if (input.likedComments?.length && !validateCommentInfluence(
+    input.likedComments, brief.commentInfluence, typeof brief.finalPrompt === "string" ? cleanImagePrompt(brief.finalPrompt) : ""
+  )) {
+    errors.push("commentInfluence must map each liked message once to null or an exact drawable clause in finalPrompt");
   }
 
   if (!hasText(brief.finalPrompt)) {
@@ -1362,6 +1369,7 @@ export async function POST(request: NextRequest) {
     );
     let conversationState: ConversationState | null = null;
     let visualBrief: VisualBrief | null = null;
+    let commentFeedback: ReturnType<typeof resolveCommentFeedback> | undefined;
     let musicProfile: MusicProfile | null = null;
     let lockedStyleDecision: StyleDecision | null = null;
 
@@ -1449,19 +1457,15 @@ export async function POST(request: NextRequest) {
 
       selectedCharacters = [...conversationState.selectedMusicianIds];
       condition = conversationState.condition;
-      const latestMusicianMessages = new Map<string, string>();
-      for (const message of conversationState.messages) {
-        if (message.role === "musician" || message.role === "guide") {
-          latestMusicianMessages.set(message.speakerId, message.content);
-        }
-      }
+      commentFeedback = resolveCommentFeedback(conversationState, body.commentReactions);
+      const latestMusicianMessages = commentFeedback.latest;
       normalizedComments = selectedCharacters
         .filter((characterId) => latestMusicianMessages.has(characterId))
         .map((characterId) => ({
           characterId,
           text: latestMusicianMessages.get(characterId)!,
-          weight: commentWeights[characterId]?.weight || 1,
-          userResonance: Boolean(commentWeights[characterId]?.resonance),
+          weight: 1,
+          userResonance: false,
         }));
       effectiveUserNote = conversationState.messages
         .filter((message) => message.role === "user")
@@ -1600,7 +1604,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (generationRole === "co_created" && normalizedComments.length === 0) {
+    if (generationRole === "co_created" && normalizedComments.length === 0 && !conversationState) {
       return Response.json({ error: "Comments required" }, { status: 400 });
     }
 
@@ -1626,7 +1630,11 @@ export async function POST(request: NextRequest) {
       presets || {},
       effectiveUserNote,
       musicAnalysis,
-      { musicProfile, visualBrief, conversationState },
+      {
+        musicProfile, visualBrief, conversationState,
+        rejectedCommentIds: commentFeedback?.rejected,
+        likedComments: commentFeedback?.liked,
+      },
       generationRole,
       {
         selectionScope: isMusicOnlyStyleDecision(lockedStyleDecision)
@@ -1701,6 +1709,14 @@ export async function POST(request: NextRequest) {
       resolvedStyleDecision
     );
     const imagePrompt = imageAttempt.finalPrompt;
+    const commentInfluence = commentFeedback?.liked.map(({ messageId }) => {
+      const detail = promptBrief?.commentInfluence?.find((item) => item.messageId === messageId)?.detail;
+      return {
+        messageId,
+        detail: detail && imagePrompt.includes(detail) ? detail : null,
+        speakerId: conversationState?.messages.find((message) => message.id === messageId)?.speakerId,
+      };
+    }) || [];
     const imageResult = imageAttempt.result;
     timings.imageGenerationAttempts = imageAttempt.attempts;
     timings.imageGenerationMs = Date.now() - imageStartedAt;
@@ -1726,6 +1742,7 @@ export async function POST(request: NextRequest) {
         presets,
         userNote: effectiveUserNote,
         humanPresence: promptDirectorInput.humanPresence,
+        ...(commentFeedback ? { commentFeedback: { liked: commentFeedback.liked, rejected: [...commentFeedback.rejected] } } : {}),
         styleSelection: musicStyleMatch
           ? {
               selectorVersion: musicStyleMatch.selectorVersion,
@@ -1747,6 +1764,7 @@ export async function POST(request: NextRequest) {
         visualPresetPrompt: promptDirectorInput.visualPreset,
         preparedImagePrompt,
         finalImagePrompt: imagePrompt,
+        commentInfluence,
         negativePrompt,
         safetyRewrite: imageAttempt.safetyRewrite,
         humanQualityControl: imageAttempt.qualityControl,
@@ -1817,6 +1835,7 @@ export async function POST(request: NextRequest) {
       negativePrompt,
       promptSource,
       styleDecision: resolvedStyleDecision,
+      commentInfluence,
       promptDirector: {
         source: promptSource,
         result: promptBrief,

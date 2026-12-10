@@ -31,6 +31,7 @@ import { isMeaningfulUserInput } from "@/lib/conversation/user-input";
 import { ensureStudyTrial } from "@/lib/experiment-trial-client";
 import CrystalAudioVisualizer from "@/components/CrystalAudioVisualizer";
 import { shouldSubmitOnEnter } from "@/lib/ui/keyboard-submit";
+import { MAX_LIKED_COMMENTS, type CommentReaction, type CommentReactions } from "@/lib/conversation/comment-feedback";
 
 const FIGURE_STYLE: Record<string, string> = {
   boya: "w-[clamp(178px,12vw,230px)]",
@@ -68,9 +69,7 @@ const COPY = {
     sendingFeeling: "正在发送",
     closeComment: "关闭评论",
     expandComment: "完整阅读",
-    resonate: "更接近我的听感",
-    resonated: "已作为重点听法",
-    guideTip: "点击音乐家听点评，点亮共鸣或补充自己的听感。",
+    guideTip: "点击音乐家听点评，可以点赞、点踩，或补充自己的听感。",
     roomTitle: "共同画面",
     singleRoomSubtitle: "先留下你的第一感觉，再沿着不同回应慢慢形成画面。",
     facilitator: "共创引导",
@@ -157,9 +156,7 @@ const COPY = {
     sendingFeeling: "Sending",
     closeComment: "Close comment",
     expandComment: "Read full comment",
-    resonate: "Closer to my listening",
-    resonated: "Marked as key lens",
-    guideTip: "Tap a musician to hear their take, mark resonance, or add your own note.",
+    guideTip: "Tap a musician to hear their take, like or dislike it, or add your own note.",
     roomTitle: "Shared Image",
     singleRoomSubtitle: "Begin with your impression, then shape the image through different responses.",
     facilitator: "Co-creation guide",
@@ -335,7 +332,7 @@ function getInitialListenState() {
       comments: {} as Record<string, string>,
       conversationState: null as ConversationState | null,
       visualBrief: null as VisualBrief | null,
-      resonantCharacterIds: [] as string[],
+      commentReactions: {} as CommentReactions,
       facilitatorPlan: null as FacilitatorPlan | null,
       studyTrial: null as StudyTrial | null,
     };
@@ -346,7 +343,7 @@ function getInitialListenState() {
   let comments: Record<string, string> = {};
   let conversationState: ConversationState | null = null;
   let visualBrief: VisualBrief | null = null;
-  let resonantCharacterIds: string[] = [];
+  let commentReactions: CommentReactions = {};
   let facilitatorPlan: FacilitatorPlan | null = null;
   let studyTrial: StudyTrial | null = null;
   try {
@@ -374,9 +371,12 @@ function getInitialListenState() {
     visualBrief = null;
   }
   try {
-    resonantCharacterIds = JSON.parse(sessionStorage.getItem("resonantComments") || "[]") as string[];
+    const saved = JSON.parse(sessionStorage.getItem("commentReactions") || "null");
+    if (conversationState && saved?.conversationId === conversationState.id && saved.reactions) {
+      commentReactions = saved.reactions;
+    }
   } catch {
-    resonantCharacterIds = [];
+    commentReactions = {};
   }
   try {
     facilitatorPlan = JSON.parse(sessionStorage.getItem("facilitatorPlan") || "null") as FacilitatorPlan | null;
@@ -402,7 +402,7 @@ function getInitialListenState() {
     comments,
     conversationState,
     visualBrief,
-    resonantCharacterIds,
+    commentReactions,
     facilitatorPlan,
     studyTrial,
   };
@@ -700,25 +700,58 @@ function ReflectiveGuideFigure({
   );
 }
 
+function FeedbackButtons({ reaction, onReaction, limit, language, light }: {
+  reaction?: CommentReaction;
+  onReaction: (value: CommentReaction) => void;
+  limit?: boolean;
+  language: Language;
+  light?: boolean;
+}) {
+  return (["like", "dislike"] as const).map((value) => {
+    const selected = reaction === value;
+    const label = language === "zh"
+      ? value === "like" ? "点赞：保留这条建议" : "点踩：不采用这条建议"
+      : value === "like" ? "Like: keep this suggestion" : "Dislike: leave out this suggestion";
+    const capped = value === "like" && !selected && limit;
+    return (
+      <button key={value} type="button" aria-label={label} aria-pressed={selected}
+        aria-disabled={capped || undefined}
+        title={capped ? (language === "zh" ? "最多点赞两条，请先取消一条" : "Two likes maximum. Undo one first.") : label}
+        onClick={() => { if (!capped) onReaction(value); }}
+        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline focus-visible:outline-2 aria-disabled:opacity-45 ${selected
+          ? value === "like" ? "border-[#bc8a48] bg-[#765027] text-[#fff0cb]" : "border-[#b97472] bg-[#713e48] text-[#ffebe7]"
+          : light ? "border-[#9a7458]/40 bg-[#fff0d7] text-[#76513d] hover:bg-white"
+            : "border-[#9b765b]/40 bg-[#241f2a] text-[#e1bb94] hover:text-white"}`}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-3.5 w-3.5 ${value === "dislike" ? "rotate-180" : ""}`}
+          fill={selected ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M7 10v10H3V10zm0 9 3 1h7a2 2 0 0 0 2-1.5l1.7-6.5A2 2 0 0 0 19 9h-5l.7-3.4A2.2 2.2 0 0 0 12.5 3L7 10" />
+        </svg>
+      </button>
+    );
+  });
+}
+
 function ReflectiveCommentCard({
   character,
   loading,
   streaming,
   comment,
-  resonant,
+  reaction,
+  likeLimit,
   onClose,
   onExpand,
-  onToggleResonance,
+  onReaction,
   language,
 }: {
   character: Character;
   loading: boolean;
   streaming: boolean;
   comment: string;
-  resonant: boolean;
+  reaction?: CommentReaction;
+  likeLimit: boolean;
   onClose: () => void;
   onExpand: () => void;
-  onToggleResonance: () => void;
+  onReaction?: (value: CommentReaction) => void;
   language: Language;
 }) {
   const copy = COPY[language];
@@ -728,18 +761,12 @@ function ReflectiveCommentCard({
 
   return (
     <article className="pointer-events-auto relative h-[112px] min-w-0 border border-[#f2bd7d]/74 bg-[#ffe0bd]/96 px-3 py-2.5 text-left text-[#322534] shadow-[0_16px_34px_rgba(0,0,0,0.3)]">
-      <p className="truncate pr-20 text-xs font-semibold">{label.name}</p>
+      <p className="truncate pr-28 text-xs font-semibold">{label.name}</p>
       {!loading && (
         <>
-          <button
-            type="button"
-            onClick={onToggleResonance}
-            className={`absolute right-16 top-2 flex h-6 w-6 items-center justify-center rounded-full border transition ${resonant ? "border-[#8b5e2f]/62 bg-[#5b3e31] text-[#ffe6c3]" : "border-[#9a7458]/40 bg-[#fff0d7] text-[#76513d] hover:bg-white"}`}
-            aria-label={resonant ? copy.resonated : copy.resonate}
-            title={resonant ? copy.resonated : copy.resonate}
-          >
-            ✦
-          </button>
+          {!streaming && onReaction && <div className="absolute right-16 top-2 flex gap-1">
+            <FeedbackButtons reaction={reaction} onReaction={onReaction} limit={likeLimit} language={language} light />
+          </div>}
           <button
             type="button"
             onClick={onExpand}
@@ -776,8 +803,9 @@ function ConversationEntry({
   content,
   streaming,
   selectedChars,
-  resonant,
-  onToggleResonance,
+  reaction,
+  likeLimit,
+  onReaction,
   language,
 }: {
   role: ConversationMessage["role"];
@@ -785,8 +813,9 @@ function ConversationEntry({
   content: string;
   streaming?: boolean;
   selectedChars: Character[];
-  resonant?: boolean;
-  onToggleResonance?: () => void;
+  reaction?: CommentReaction;
+  likeLimit?: boolean;
+  onReaction?: (value: CommentReaction) => void;
   language: Language;
 }) {
   const copy = COPY[language];
@@ -827,21 +856,13 @@ function ConversationEntry({
           ? "rounded-br-[4px] bg-[#6a4937]/88 text-[#fff0d6]"
           : "rounded-bl-[4px] border border-[#956e52]/34 bg-[#302936]/88 text-[#ead4bc]"
       }`}>
-        <p className={`mb-1 text-[11px] font-semibold ${isUser ? "text-[#ffd89d]" : "text-[#dcae78]"}`}>{label}</p>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <p className={`text-[11px] font-semibold ${isUser ? "text-[#ffd89d]" : "text-[#dcae78]"}`}>{label}</p>
+          {!streaming && onReaction && <div className="flex gap-1">
+            <FeedbackButtons reaction={reaction} onReaction={onReaction} limit={likeLimit} language={language} />
+          </div>}
+        </div>
         <p>{content}{streaming && <span className="ml-1 inline-block h-3.5 w-1 animate-pulse rounded-full bg-[#ffd18a]" />}</p>
-        {!isUser && !streaming && onToggleResonance && (
-          <button
-            type="button"
-            onClick={onToggleResonance}
-            className={`group absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border transition ${
-              resonant ? "border-[#ffd18a]/70 bg-[#6a4937] text-[#ffe7bd]" : "border-[#9b765b]/40 bg-[#241f2a] text-[#bc9877] hover:text-[#ffe0aa]"
-            }`}
-            aria-label={resonant ? copy.resonated : copy.resonate}
-            title={resonant ? copy.resonated : copy.resonate}
-          >
-            <span className="text-xs">✦</span>
-          </button>
-        )}
       </div>
     </div>
   );
@@ -879,9 +900,7 @@ export default function ListenPage() {
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [streaming, setStreaming] = useState<Set<string>>(new Set());
   const [failedSpeakerId, setFailedSpeakerId] = useState("");
-  const [resonantComments, setResonantComments] = useState<Set<string>>(
-    new Set(initialState.resonantCharacterIds)
-  );
+  const [commentReactions, setCommentReactions] = useState<CommentReactions>(initialState.commentReactions);
   const [activeCharacterId, setActiveCharacterId] = useState<string>(
     selectedChars[0]?.id || ""
   );
@@ -1402,23 +1421,26 @@ export default function ListenPage() {
     }
   };
 
-  const toggleResonance = (charId: string) => {
-    setResonantComments((prev) => {
-      const next = new Set(prev);
-      const selected = !next.has(charId);
-      if (next.has(charId)) {
-        next.delete(charId);
-      } else {
-        next.add(charId);
-      }
-      sessionStorage.setItem("resonantComments", JSON.stringify([...next]));
-      recordExperimentEvent("resonance-toggled", "/listen", {
-        trialId: conversationState?.trialId,
-        condition: conversationState?.condition,
-        musicianId: charId,
-        selected,
-      });
-      return next;
+  const activeReactions = Object.fromEntries((conversationState?.messages || [])
+    .filter((message) => message.role === "musician" && commentReactions[message.id])
+    .map((message) => [message.id, commentReactions[message.id]]));
+  const likeLimit = Object.values(activeReactions).filter((reaction) => reaction === "like").length >= MAX_LIKED_COMMENTS;
+  const toggleCommentReaction = (message: ConversationMessage, reaction: CommentReaction) => {
+    if (!conversationState || generating || (reaction === "like" && likeLimit && activeReactions[message.id] !== "like")) return;
+    const next = { ...activeReactions };
+    const selected = next[message.id] !== reaction;
+    if (selected) next[message.id] = reaction;
+    else delete next[message.id];
+    setCommentReactions(next);
+    sessionStorage.setItem("commentReactions", JSON.stringify({ conversationId: conversationState.id, reactions: next }));
+    recordExperimentEvent("comment-reaction-toggled", "/listen", {
+      trialId: conversationState.trialId,
+      condition: conversationState.condition,
+      conversationId: conversationState.id,
+      messageId: message.id,
+      musicianId: message.speakerId,
+      reaction,
+      selected,
     });
   };
 
@@ -1499,7 +1521,7 @@ export default function ListenPage() {
       condition: generationState.condition,
       conversationId: generationState.id,
       musicianCount: generationState.selectedMusicianIds.length,
-      resonantMusicianIds: [...resonantComments],
+      commentReactions: activeReactions,
     });
     recordExperimentEvent("visual-brief-confirmed", "/listen", {
       trialId: generationState.trialId,
@@ -1526,23 +1548,6 @@ export default function ListenPage() {
       const generationContext = await resolveGenerationBrief(readyState);
       setGenerationProgress(34);
       const comments = allCommentsRef.current;
-      const commentWeights = Object.fromEntries(
-        Object.keys(comments).map((characterId) => [
-          characterId,
-          {
-            resonance: resonantComments.has(characterId),
-            weight: resonantComments.has(characterId) ? 1.8 : 1,
-          },
-        ])
-      );
-      const commentList = generationContext.state.selectedMusicianIds
-        .filter((characterId) => comments[characterId])
-        .map((characterId) => ({
-          characterId,
-          text: comments[characterId],
-          weight: commentWeights[characterId]?.weight || 1,
-          userResonance: Boolean(commentWeights[characterId]?.resonance),
-        }));
       const userMessages = generationContext.state.messages
         .filter((message) => message.role === "user")
         .map((message) => message.content)
@@ -1561,8 +1566,7 @@ export default function ListenPage() {
           condition: generationContext.state.condition,
           sessionId,
           selectedCharacters: generationContext.state.selectedMusicianIds,
-          comments: commentList,
-          commentWeights,
+          commentReactions: activeReactions,
           presets,
           userNote: userMessages,
           musicAnalysis,
@@ -1577,7 +1581,10 @@ export default function ListenPage() {
       }
 
       sessionStorage.setItem("comments", JSON.stringify(comments));
-      sessionStorage.setItem("commentWeights", JSON.stringify(commentWeights));
+      sessionStorage.removeItem("commentWeights");
+      if (data.runId && data.commentInfluence?.length) {
+        sessionStorage.setItem(`commentInfluence:${data.runId}`, JSON.stringify(data.commentInfluence));
+      }
       sessionStorage.setItem("userNote", userMessages);
       sessionStorage.setItem("imagePresets", JSON.stringify(presets));
       sessionStorage.setItem("generatedImageUrl", data.imageUrl);
@@ -1965,22 +1972,26 @@ export default function ListenPage() {
                           : "grid-cols-4"
                   }`}
                 >
-                  {selectedChars.map((character) => revealed.has(character.id) ? (
-                    <ReflectiveCommentCard
-                      key={character.id}
-                      character={character}
-                      loading={loading.has(character.id)}
-                      streaming={streaming.has(character.id)}
-                      comment={visibleComments[character.id] || ""}
-                      resonant={resonantComments.has(character.id)}
-                      onClose={() => handleReflectiveClose(character.id)}
-                      onExpand={() => setExpandedCommentId(character.id)}
-                      onToggleResonance={() => toggleResonance(character.id)}
-                      language={language}
-                    />
-                  ) : (
-                    <div key={character.id} aria-hidden="true" />
-                  ))}
+                  {selectedChars.map((character) => {
+                    const message = conversationMessages.find((item) => item.role === "musician" && item.speakerId === character.id);
+                    return revealed.has(character.id) ? (
+                      <ReflectiveCommentCard
+                        key={character.id}
+                        character={character}
+                        loading={loading.has(character.id)}
+                        streaming={streaming.has(character.id)}
+                        comment={visibleComments[character.id] || ""}
+                        reaction={message ? activeReactions[message.id] : undefined}
+                        likeLimit={likeLimit}
+                        onClose={() => handleReflectiveClose(character.id)}
+                        onExpand={() => setExpandedCommentId(character.id)}
+                        onReaction={message ? (reaction) => toggleCommentReaction(message, reaction) : undefined}
+                        language={language}
+                      />
+                    ) : (
+                      <div key={character.id} aria-hidden="true" />
+                    );
+                  })}
                 </div>
               )}
 
@@ -2264,8 +2275,9 @@ export default function ListenPage() {
                   speakerId={message.speakerId}
                   content={message.content}
                   selectedChars={selectedChars}
-                  resonant={resonantComments.has(message.speakerId)}
-                  onToggleResonance={message.role === "musician" ? () => toggleResonance(message.speakerId) : undefined}
+                  reaction={activeReactions[message.id]}
+                  likeLimit={likeLimit}
+                  onReaction={message.role === "musician" ? (reaction) => toggleCommentReaction(message, reaction) : undefined}
                   language={language}
                 />
               ))}
