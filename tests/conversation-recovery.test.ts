@@ -82,7 +82,7 @@ test("formal recovery preserves the host's actual invitation after the first mus
     speakerFocus: { boya: "微光与回应" },
   }, runtime());
   state = recordMusicianMessage(state, { speakerId: "boya", content: "那束微光像是远处的回应。" }, runtime());
-  state = applyHostInvitation(state, "伯牙把微光听成了回应，你想保留这个方向还是改写它？");
+  state = applyHostInvitation(state, "伯牙把微光听成了回应，你想保留这个方向还是改写它？", { action: "ask_user", decisionSummary: "确认意图", unresolvedIntentIds: [] });
 
   const recovered = createRecoveryFacilitatorPlan(state, null);
   assert.equal(state.status, "awaiting-user");

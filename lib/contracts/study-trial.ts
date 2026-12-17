@@ -27,7 +27,7 @@ export type StudyTrialStatus =
   | "evaluating"
   | "completed";
 export type BaselineJobStatus = "pending" | "running" | "completed" | "failed";
-export const CURRENT_STUDY_PROTOCOL_VERSION = "v2-23-comment-feedback";
+export const CURRENT_STUDY_PROTOCOL_VERSION = "v2-24-adaptive-dialogue";
 export const INTEGRATED_QUESTIONNAIRE_PROTOCOLS = [
   "v2-16-integrated-questionnaires",
   "v2-17-participant-selected-music",
@@ -36,6 +36,7 @@ export const INTEGRATED_QUESTIONNAIRE_PROTOCOLS = [
   "v2-20-single-agent-final-supplement",
   "v2-21-isolated-style-dialogue",
   "v2-22-host-scribe-dialogue",
+  "v2-23-comment-feedback",
   CURRENT_STUDY_PROTOCOL_VERSION,
 ] as const;
 export const STREAMLINED_QUESTIONNAIRE_PROTOCOLS = [
@@ -44,6 +45,7 @@ export const STREAMLINED_QUESTIONNAIRE_PROTOCOLS = [
   "v2-20-single-agent-final-supplement",
   "v2-21-isolated-style-dialogue",
   "v2-22-host-scribe-dialogue",
+  "v2-23-comment-feedback",
   CURRENT_STUDY_PROTOCOL_VERSION,
 ] as const;
 

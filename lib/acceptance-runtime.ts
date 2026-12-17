@@ -13,6 +13,8 @@ import {
   createConversationState,
   createReflectivePlan,
   recordMusicianMessage,
+  applyHostInvitation,
+  recordFinalAmendment,
   recordReflectiveComment,
   recordUserMessage,
   requestGeneration,
@@ -615,7 +617,7 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       selectedMusicianIds,
       condition,
       turnPolicy: {
-        maxUserRounds: 2,
+        maxUserRounds: condition === 'multi_agent' ? 4 : 2,
         maxMusiciansPerResponse: 4,
         maxConsecutiveMusicianMessages: 4,
         userMayGenerateEarly: condition === "multi_agent",
@@ -633,7 +635,9 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/conversation/respond") {
     const body = await bodyJson(input, init);
     const current = body.conversationState as ConversationState;
-    let next = recordUserMessage(current, String(body.content || ""));
+    let next = current.status === "ready-to-generate" && current.condition === "multi_agent"
+      ? recordFinalAmendment(current, String(body.content || ""))
+      : recordUserMessage(current, String(body.content || ""));
     const state = readState();
     const brief = readyBrief(
       next,
@@ -687,7 +691,13 @@ async function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const current = body.conversationState as ConversationState;
     const speakerId = current.queuedSpeakerIds[0];
     const comment = MOCK_COMMENTS[speakerId] || "这段音乐让我看见一片逐渐展开的空间。";
-    const next = recordMusicianMessage(current, { speakerId, content: comment });
+    let next = recordMusicianMessage(current, { speakerId, content: comment });
+    if (next.status === "updating-brief") {
+      const ready = next.completedUserRounds >= 2;
+      next = applyHostInvitation(next, current.facilitator.pendingQuestion || "你怎么看？", {
+        action: ready ? "offer_generation" : "ask_user", decisionSummary: "acceptance-fixture", unresolvedIntentIds: [],
+      });
+    }
     const state = readState();
     state.conversations[next.trialId] = next;
     writeState(state);

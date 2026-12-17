@@ -31,18 +31,58 @@ export type CommentInfluence = {
   detail: string | null;
 };
 
-export function validateCommentInfluence(
+export type Contribution = CommentInfluence & {
+  status: "applied" | "declined" | "invalid" | "blocked" | "base-fallback" | "rewritten";
+  errors?: string[];
+};
+
+// Attribution is metadata on the sentence itself, never a second copy of its text.
+export function splitPromptParts(value: unknown) {
+  const scene: string[] = [];
+  const accents: Array<{ messageId: string; detail: unknown }> = [];
+  if (Array.isArray(value)) {
+    for (const part of value) {
+      if (part?.messageId === null && typeof part.text === "string") {
+        scene.push(part.text.trim());
+      } else if (typeof part?.messageId === "string") {
+        accents.push({ messageId: part.messageId, detail: part.text });
+      }
+    }
+  }
+  return { finalPrompt: scene.join(" ").trim(), commentInfluence: accents };
+}
+
+// The director writes each detail once. Only the composer owns insertion and attribution.
+export function composeCommentInfluence(
+  base: string,
   liked: ReadonlyArray<{ messageId: string }>,
   value: unknown,
-  finalPrompt: string,
-): boolean {
-  return Array.isArray(value) && value.length === liked.length && liked.every(({ messageId }) => {
-    const matches = value.filter((item) => item?.messageId === messageId);
-    if (matches.length !== 1) return false;
-    const { detail } = matches[0];
-    return detail === null || (
-      typeof detail === "string" && detail.length >= 12 && detail.length <= 240 &&
-      detail === detail.trim() && finalPrompt.includes(detail)
-    );
+  validate: (candidate: string) => string[],
+) {
+  let prompt = base;
+  const contributions = liked.map(({ messageId }): Contribution => {
+    const matches = Array.isArray(value) ? value.filter(item => item?.messageId === messageId) : [];
+    const raw = matches.length === 1 ? matches[0].detail : undefined;
+    if (raw === null) return { messageId, detail: null, status: "declined" };
+    if (typeof raw !== "string" || !raw.trim() || raw.length > 240) {
+      return { messageId, detail: null, status: "invalid" };
+    }
+    const detail = raw.trim();
+    const candidate = [prompt, detail].map(sentence =>
+      /[.!?]$/.test(sentence) ? sentence : sentence + "."
+    ).join(" ");
+    const errors = validate(candidate);
+    if (errors.length) return { messageId, detail: null, status: "blocked", errors };
+    prompt = candidate;
+    return { messageId, detail, status: "applied" };
   });
+  return { prompt, contributions };
+}
+
+export function deliveredContribution(item: Contribution, sentPrompt: string): Contribution {
+  // A provider safety rewrite may remove a previously compiled contribution.
+  if (item.detail && !sentPrompt.includes(item.detail)) {
+    return { messageId: item.messageId, detail: null, status: "rewritten" };
+  }
+  return item;
 }

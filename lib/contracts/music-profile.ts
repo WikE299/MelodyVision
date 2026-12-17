@@ -25,6 +25,9 @@ export interface AudioReference {
   name: string;
   sourceKind: AudioSourceKind;
   durationSeconds: number;
+  fullDurationSeconds?: number;
+  analysisStartSeconds?: number;
+  analysisEndSeconds?: number;
   byteSize?: number;
   mimeType?: string;
   contentHash?: string;
@@ -57,6 +60,7 @@ export interface AnalysisWarning {
 
 export interface RhythmProfile {
   bpm: AnalyzedValue<number | null>;
+  beatRegularity?: number;
   beatStrength: AnalyzedValue<NormalizedScore>;
   onsetDensity: AnalyzedValue<DensityLevel>;
   beatsSeconds: number[];
@@ -73,6 +77,7 @@ export interface TonalityProfile {
 }
 
 export interface DynamicsProfile {
+  rangeDb?: number;
   averageEnergy: AnalyzedValue<NormalizedScore>;
   dynamicComplexity: AnalyzedValue<NormalizedScore>;
   energyCurve: TimeSeriesPoint[];
@@ -113,6 +118,7 @@ export interface SemanticProfile {
 }
 
 export interface MusicProfile {
+  interpretation?: import("../prompts/style-matcher.ts").MusicStyleMatch;
   schemaVersion: Version2SchemaVersion;
   id: string;
   sessionId: string;

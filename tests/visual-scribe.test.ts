@@ -10,6 +10,7 @@ import {
 import {
   createConversationState,
   recordMusicianMessage,
+  applyHostInvitation,
   recordUserMessage,
   scheduleMusicianTurn,
 } from "../lib/conversation/index.ts";
@@ -45,6 +46,7 @@ function scribeFixture() {
     speakerId: "boya",
     content: "余音像贴着地面延伸的细线，边缘带着轻微颤动。",
   }, clock);
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"听取意见",unresolvedIntentIds:[]}, clock);
   state = recordUserMessage(
     state,
     "我看见一条向远方收紧的黑色道路，尽头必须有一道斜光；这让我感到被压住后仍想向前。",
@@ -57,11 +59,12 @@ function scribeFixture() {
 
 function validDraft(musicianId: string, userId: string): VisualScribeDraft {
   return {
+    evidence: [{sourceId:userId,quote:"这让我感到被压住后仍想向前",kind:"feeling",fields:["personalMeaning"]},{sourceId:userId,quote:"一条向远方收紧的黑色道路，尽头必须有一道斜光",kind:"description",fields:["subject","space","palette","lighting","mustInclude"]}],
     fields: {
       subject: { value: "一条向远方收紧的黑色道路", status: "confirmed", sourceIds: [userId] },
       space: { value: "道路通向远方的压缩空间", status: "confirmed", sourceIds: [userId] },
       composition: { value: "道路形成向中心收束的斜向构图", status: "suggested", sourceIds: [userId, musicianId] },
-      motion: { value: ["贴地延伸", "向远方收紧"], status: "confirmed", sourceIds: [userId, musicianId] },
+      motion: { value: ["贴地延伸", "向远方收紧"], status: "suggested", sourceIds: [userId, musicianId] },
       materials: { value: ["细线般的纤维边缘"], status: "suggested", sourceIds: [musicianId] },
       palette: { value: ["黑色"], status: "confirmed", sourceIds: [userId] },
       lighting: { value: "尽头的一道斜光", status: "confirmed", sourceIds: [userId] },
@@ -103,7 +106,7 @@ test("missing array fields returned as empty arrays do not force a full fallback
 
   assert.equal(result.fallback, false);
   assert.equal(result.attempts, 1);
-  assert.deepEqual(result.brief.fields.motion.value, ["收紧"]);
+  assert.deepEqual(result.brief.fields.motion.value, null);
 });
 
 test("visual scribe repairs a paraphrase of an unchanged confirmed field", async () => {
@@ -211,7 +214,7 @@ test("a confirmed atmosphere is sufficient for the core-feeling slot", () => {
   assert.equal(calculateVisualBriefReadiness(fields).ready, true);
 });
 
-test("fallback evidence upgrades a musician suggestion when the user confirms it", async () => {
+test("model outage preserves the prior suggestion and the unclassified user reply", async () => {
   const clock = runtime();
   let state = createConversationState({
     id: "conversation-upgrade",
@@ -228,6 +231,7 @@ test("fallback evidence upgrades a musician suggestion when the user confirms it
     speakerId: "boya",
     content: "也许是一片远处的开放空间。",
   }, clock);
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"听取意见",unresolvedIntentIds:[]}, clock);
   state = recordUserMessage(state, "对，就是远处开阔而空旷的空间。", clock);
   const previous = createEmptyVisualBrief({
     conversationId: state.id,
@@ -245,8 +249,8 @@ test("fallback evidence upgrades a musician suggestion when the user confirms it
   );
 
   assert.equal(result.fallback, true);
-  assert.equal(result.brief.fields.space.status, "confirmed");
-  assert.match(String(result.brief.fields.space.value), /远处开阔/);
+  assert.equal(result.brief.fields.space.status, "suggested");
+  assert.match(result.brief.intent!.unclassified![0].quote, /远处开阔/);
 });
 
 test("explicit epic feeling survives a valid model draft that omitted it", async () => {
@@ -266,6 +270,7 @@ test("explicit epic feeling survives a valid model draft that omitted it", async
     speakerId: "boya",
     content: "声音向远处铺开。",
   }, clock);
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"听取意见",unresolvedIntentIds:[]}, clock);
   state = recordUserMessage(
     state,
     "画面是一片深蓝色的开阔山谷，远处有强光，整体有很强的史诗感。",
@@ -274,6 +279,7 @@ test("explicit epic feeling survives a valid model draft that omitted it", async
   const userMessage = state.messages.find((message) => message.role === "user")!;
   const musicianMessage = state.messages.find((message) => message.role === "musician")!;
   const draft = validDraft(musicianMessage.id, userMessage.id);
+  draft.evidence = [{sourceId:userMessage.id, quote:"史诗感",kind:"feeling", fields:["atmosphere"]},{sourceId:userMessage.id,quote:userMessage.content,kind:"description",fields:["subject","space","palette","lighting","mustInclude"]}];
   draft.fields.atmosphere = {
     value: null,
     status: "missing",
@@ -320,7 +326,16 @@ test("the user's complete knight scene fills all four visual slots in one expres
 
   const result = await runVisualScribeAgent(
     { conversationState: state, musicContext: "" },
-    async () => { throw new Error("force deterministic evidence merge"); }
+    async () => {
+      const user = state.messages.at(-1)!;
+      const fields = Object.fromEntries(Object.keys(validDraft("", "").fields).map(key => [key,{status:"missing",sourceIds:[],value:null}]));
+      const confirmed = (value:string) => ({status:"confirmed",value,sourceIds:[user.id]});
+      return {model:"fixture",content:JSON.stringify({
+        evidence:[{kind:"feeling",sourceId:user.id,quote:"史诗感",fields:["atmosphere","personalMeaning"]},
+          {kind:"description",sourceId:user.id,quote:user.content,fields:["space","subject","lighting"]}],
+        fields:{...fields,subject:confirmed("骑士、城堡和巨龙"),lighting:confirmed("黑暗"),space:confirmed("巨龙盘踞城堡上方"),personalMeaning:confirmed("史诗感")}
+      })};
+    }
   );
 
   assert.equal(result.brief.fields.subject.status, "confirmed");
@@ -352,7 +367,7 @@ test("a model cannot label a plain scene opinion as confirmed personal meaning",
     conversationState: plainState,
     musicContext: "动态逐渐增强。",
   });
-  assert.match(errors.join(" "), /lacks explicit user meaning or feeling evidence/);
+  assert.match(errors.join(" "), /personalMeaning confirmed field lacks a matching user quote/);
 });
 
 test("an explicit first-person emotional effect can support personal meaning", () => {
@@ -371,6 +386,7 @@ test("an explicit first-person emotional effect can support personal meaning", (
     status: "confirmed",
     sourceIds: [userMessage.id],
   };
+  draft.evidence = [{sourceId:userMessage.id,quote:"灯塔让我平静",kind:"feeling",fields:["personalMeaning"]}];
   const errors = validateVisualScribeDraft(draft, {
     conversationState: expressiveState,
     musicContext: "",
@@ -447,13 +463,13 @@ test("visual scribe falls back to traceable user evidence after repeated invalid
   assert.equal(result.brief.fields.subject.status, "confirmed");
   assert.equal(result.brief.fields.subject.sources[0].sourceId, userMessage.id);
   assert.equal(result.brief.fields.personalMeaning.status, "confirmed");
-  assert.equal(result.brief.fields.personalMeaning.value, userMessage.content);
+  assert.equal(result.brief.fields.personalMeaning.value, invalid.fields.personalMeaning.value);
   assert.equal(result.brief.fields.personalMeaning.sources[0].sourceId, userMessage.id);
   assert.equal(result.brief.readiness.ready, true);
   assert.match(result.validationErrors.join(" "), /unknown sourceIds/);
 });
 
-test("visual scribe fallback extracts explicit cues across free-form messages", async () => {
+test("visual scribe fallback retains raw evidence across free-form messages", async () => {
   const fixture = scribeFixture();
   const clock = runtime();
   let state = scheduleMusicianTurn(fixture.state, {
@@ -465,6 +481,7 @@ test("visual scribe fallback extracts explicit cues across free-form messages", 
     speakerId: "boya",
     content: "道路正在向远处收紧。",
   }, clock);
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"听取意见",unresolvedIntentIds:[]}, clock);
   state = recordUserMessage(state, "道路从左下向右上快速抬升。", clock);
 
   const result = await runVisualScribeAgent(
@@ -473,12 +490,8 @@ test("visual scribe fallback extracts explicit cues across free-form messages", 
   );
 
   assert.equal(result.fallback, true);
-  assert.equal(result.brief.fields.subject.status, "confirmed");
-  assert.equal(result.brief.fields.composition.status, "confirmed");
-  assert.equal(result.brief.fields.motion.status, "confirmed");
-  assert.equal(result.brief.fields.personalMeaning.status, "confirmed");
-  assert.match(String(result.brief.fields.personalMeaning.value), /黑色道路/);
-  assert.match(String(result.brief.fields.personalMeaning.value), /仍想向前/);
+  assert.equal(result.brief.fields.subject.status,"missing");
+  assert.deepEqual(result.brief.intent?.unclassified?.map(item => item.quote), [fixture.userMessage.content, "道路从左下向右上快速抬升。"]);
 });
 
 test("music analysis alone cannot create a visual subject", () => {
@@ -541,7 +554,7 @@ test("a meaning-only follow-up cannot overwrite an established subject", async (
     musicContext: "动态逐渐增强。",
   });
 
-  assert.match(errors.join(" "), /subject cannot change from unrelated new user evidence/);
+  assert.match(errors.join(" "), /subject confirmed field lacks a matching user quote/);
 });
 
 test("malformed previous briefs are rejected before the fallback path can use them", async () => {
@@ -561,4 +574,17 @@ test("malformed previous briefs are rejected before the fallback path can use th
     },
   };
   assert.equal(parseVisualBrief(malformed), null);
+});
+
+test("a question is preserved without being promoted into a confirmed feeling", async () => {
+  const {state,userMessage,musicianMessage}=scribeFixture();
+  const question={...userMessage, id:"q2",content:"承受阻力，还是稳稳撑住时间？"};
+  const draft=validDraft(musicianMessage.id,userMessage.id);
+  draft.evidence!.push({kind:"question",sourceId:question.id,quote:question.content,fields:["personalMeaning"]});
+  draft.fields.personalMeaning={status:"confirmed",sourceIds:["q2"],value:"承受阻力"};
+  const result=await runVisualScribeAgent({conversationState:{...state,messages:[...state.messages,question]},musicContext:""},
+    async()=>({model:"fixture",content:JSON.stringify(draft)}));
+  assert.equal(result.brief.fields.personalMeaning.status,"missing");
+  assert.equal(result.brief.fields.subject.status,"confirmed");
+  assert.deepEqual(result.brief.intent?.unresolvedQuestionIds,["q2"]);
 });

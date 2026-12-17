@@ -167,8 +167,11 @@ class ClapSemanticAnalyzer:
             else:
                 self._device = requested_device
 
-            self._processor = AutoProcessor.from_pretrained(self.model_name)
-            self._model = ClapModel.from_pretrained(self.model_name).to(self._device).eval()
+            try:
+                self._processor = AutoProcessor.from_pretrained(self.model_name)
+                self._model = ClapModel.from_pretrained(self.model_name, use_safetensors=True).to(self._device).eval()
+            except (OSError, AttributeError, ValueError, RuntimeError) as exc:
+                raise SemanticAnalysisUnavailable(f"CLAP checkpoint unavailable: {type(exc).__name__}") from exc
 
     def _infer(self, audio_chunks: list[np.ndarray], prompts: list[str]) -> np.ndarray:
         import torch

@@ -8,6 +8,7 @@ import { assertCoCreationGenerationReady } from "../lib/conversation/generation-
 import {
   createConversationState,
   recordMusicianMessage,
+  applyHostInvitation,
   recordUserMessage,
   scheduleMusicianTurn,
   startUserFirstConversation,
@@ -81,6 +82,7 @@ test("multi-agent generation depends on completed interaction, not filling inter
     userInvitation: "再补充一点。",
   });
   state = recordMusicianMessage(state, { speakerId: "boya", content: "空间可以向深处展开。" });
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"提问",unresolvedIntentIds:[]});
   state = recordUserMessage(state, "它让我想到压住却仍在扩张的力量。") as typeof state;
   state = scheduleMusicianTurn({ ...state, phase: "convergence" }, {
     speakerIds: ["boya"],
@@ -89,6 +91,7 @@ test("multi-agent generation depends on completed interaction, not filling inter
   });
   state = recordMusicianMessage(state, { speakerId: "boya", content: "用一线冷光收束这股力量。" });
 
+  state = applyHostInvitation(state, "可以生成。", {action:"offer_generation",decisionSummary:"收束",unresolvedIntentIds:[]});
   const incomplete = createEmptyVisualBrief({
     conversationId: state.id,
     musicProfileId: state.musicProfileId,
@@ -146,6 +149,7 @@ test("multi-agent generation remains available after one optional supplement wit
       speakerId: "boya",
       content: `第 ${round} 次回应。`,
     });
+    state = applyHostInvitation(state, "继续", {action:round===1?"ask_user":"offer_generation",decisionSummary:"test",unresolvedIntentIds:[]});
   }
 
   assert.equal(state.status, "ready-to-generate");

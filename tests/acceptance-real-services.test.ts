@@ -12,6 +12,7 @@ test("quick acceptance exposes only real media and model services", () => {
     "/api/music/search",
     "/api/music/download",
     "/api/analyze",
+  "/api/experiment/audio-analysis",
     "/api/conversation/turn",
     "/api/conversation/respond",
     "/api/generate",

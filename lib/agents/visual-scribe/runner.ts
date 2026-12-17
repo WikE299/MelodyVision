@@ -50,26 +50,6 @@ const MUSIC_ONLY_FIELDS = new Set<VisualBriefFieldKey>([
   "atmosphere",
 ]);
 
-const PERSONAL_MEANING_PATTERN =
-  /我感到|让我(?:感到|觉得|想起)|(?:让我|使我)(?:平静|安宁|孤独|悲伤|喜悦|恐惧|紧张|压抑|温暖|释然|震撼|感动|自由|放松|安心)|对我(?:来说)?|意味着|代表着?|希望(?:画面|它|这幅画)?.{0,24}(?:留下|保留|传达|感到|感觉)|最想保留|不能丢|不想失去|核心(?:感受|情绪)|(?:感觉|感受|情绪|心情|象征|记忆).{0,16}(?:是|像|为)|压抑|孤独|希望感|力量感|自由感|温暖感|平静感|悲伤|喜悦|恐惧|安宁|克制|释放|挣扎/;
-
-function hasExplicitPersonalMeaning(content: string): boolean {
-  return PERSONAL_MEANING_PATTERN.test(content);
-}
-
-const FIELD_UPDATE_PATTERNS: Partial<Record<VisualBriefFieldKey, RegExp>> = {
-  subject: /看见|想到|浮现|主体|画面(?:里|中)|改成|换成|不要|不是|有一|是一|出现/,
-  space: /空间|远处|近处|深处|内部|外部|上方|下方|四周|开阔|封闭|包围|纵深|视角|海面|地面|天空/,
-  composition: /构图|前景|中景|背景|中心|边缘|左|右|上方|下方|层次|对称|围绕|俯视|仰视|平视/,
-  motion: /移动|流动|运动|静止|旋转|扩张|收缩|上升|下沉|摇摆|推进|速度|方向|变化/,
-  materials: /材质|质感|触感|粗糙|光滑|透明|颗粒|金属|玻璃|布|纸|水|冰|雾/,
-  palette: /颜色|色彩|色调|黑|白|灰|红|橙|黄|绿|蓝|紫|金|银|冷色|暖色/,
-  lighting: /光|亮|暗|阴影|照明|逆光|侧光|微光|闪烁/,
-  atmosphere: /氛围|气氛|压抑|安静|热烈|神秘|紧张|轻盈|沉重|温暖|冰冷/,
-  mustInclude: /必须|一定要|保留|不能丢|需要出现|要有/,
-  mustAvoid: /不要|避免|不能出现|去掉|排除/,
-};
-
 const FIELD_STATUSES = new Set<VisualBriefFieldStatus>([
   "missing",
   "suggested",
@@ -85,7 +65,7 @@ function messageRoleLabel(message: ConversationMessage) {
 
 export function buildVisualScribePrompt(input: VisualScribeInput): string {
   const messages = input.conversationState.messages
-    .slice(-24)
+
     .map((message) => ({
       id: message.id,
       role: message.role,
@@ -126,10 +106,10 @@ ${JSON.stringify(input.previousBrief || null, null, 2)}
 13. motion 是可选信息。只有来源明确描述运动时才记录，不得为了让画面“完整”而补写运动，也不得要求用户必须描述变化。
 14. personalMeaning 只记录用户明确表达的个人意义、希望画面留下的感受或不可失去的情绪核心。不得把主体、空间、颜色或 mustInclude 的复述当成 personalMeaning。
 15. mustInclude 和 mustAvoid 是约束，不代表核心感受，也不能单独让“核心感受与限制”达到完成状态。
-16. “史诗感、宏大、壮阔、恢弘、庄严、肃穆、震撼”等是 atmosphere 证据；不要因为用户没有解释个人象征意义而遗漏这些明确感受。
-
-返回严格 JSON，包含且只包含以下字段：
+16. 从所有用户原话提取当前有效证据 evidence，逐字引用，覆盖每条仍有效的决定及最新消息。感受即使只有一个词也可成立；角色性格与个人感受分开。question 仅记录未解决的疑问，不是用户的选择；open 是主动留白。两者不要写成已确认的画面。rejection 仅用于 mustAvoid。修改用 revision，采纳用 adoption。已解决的问题和已被取代的证据不再输出。confirmed 只引用用户，其 evidence.fields 标出对应字段。
+返回严格 JSON：
 {
+  "evidence":[{"sourceId":"用户消息id","quote":"逐字原文片段","kind":"description|feeling|question|rejection|revision|open|adoption","fields":["subject"]}],
   "fields": {
     "subject": {"value": "字符串或 null", "status": "missing|suggested|confirmed|conflicted", "sourceIds": []},
     "space": {"value": "字符串或 null", "status": "...", "sourceIds": []},
@@ -182,6 +162,15 @@ export function validateVisualScribeDraft(
   }
   const errors: string[] = [];
   const messages = new Map(input.conversationState.messages.map((message) => [message.id, message]));
+  if (!Array.isArray(draft.evidence)) draft.evidence = [];
+  draft.evidence = draft.evidence.filter(item => {
+    const source = messages.get(item?.sourceId);
+    return source?.role === "user" && typeof item.quote === "string" && item.quote.trim() &&
+      source.content.includes(item.quote) && Array.isArray(item.fields) && item.fields.every(key => VISUAL_BRIEF_FIELD_KEYS.includes(key)) &&
+      ["description","feeling","question","rejection","revision","open","adoption"].includes(item.kind);
+  });
+  const latestUser = [...input.conversationState.messages].reverse().find(m => m.role === "user");
+  if (latestUser && !draft.evidence.some(item => item.sourceId === latestUser.id)) errors.push("Missing latest user quote");
   const fieldKeys = Object.keys(draft.fields);
   const extraFields = fieldKeys.filter(
     (key) => !VISUAL_BRIEF_FIELD_KEYS.includes(key as VisualBriefFieldKey)
@@ -194,6 +183,7 @@ export function validateVisualScribeDraft(
       errors.push(`${key} has an invalid shape`);
       continue;
     }
+    if (field.status === "missing" && input.previousBrief?.fields[key].status === "confirmed") errors.push(key + " cannot drop confirmed evidence");
     const invalidSources = field.sourceIds.filter(
       (sourceId) => sourceId !== "music-profile" && !messages.has(sourceId)
     );
@@ -213,15 +203,17 @@ export function validateVisualScribeDraft(
     if (field.status === "confirmed") {
       const hasUserSource = field.sourceIds.some((sourceId) => messages.get(sourceId)?.role === "user");
       if (!hasUserSource) errors.push(`${key} confirmed field lacks a user source`);
-      if (
-        key === "personalMeaning" &&
-        !field.sourceIds.some((sourceId) => {
-          const message = messages.get(sourceId);
-          return message?.role === "user" && hasExplicitPersonalMeaning(message.content);
-        })
-      ) {
-        errors.push("personalMeaning confirmed field lacks explicit user meaning or feeling evidence");
-      }
+      const matched = field.sourceIds.every(id => draft.evidence?.some(item => id === item.sourceId &&
+        item.fields.includes(key) && item.kind !== "question" && item.kind !== "open" &&
+        (item.kind !== "rejection" || key === "mustAvoid") &&
+        (key !== "personalMeaning" || ["feeling","revision","adoption"].includes(item.kind))));
+      if (!matched) errors.push(key + " confirmed field lacks a matching user quote");
+      if (field.sourceIds.some(id => messages.get(id)?.role !== "user")) errors.push(key + " confirmed evidence must come only from users");
+    }
+    if (field.status === "suggested" && field.sourceIds.every(id =>
+      draft.evidence?.some(item => item.sourceId === id && item.kind === "question") &&
+      !draft.evidence.some(item => item.sourceId === id && item.kind !== "question" && item.fields.includes(key)))) {
+      errors.push(key + " cannot treat an unresolved question as a suggestion");
     }
     if (field.status === "conflicted" && new Set(field.sourceIds).size < 2) {
       errors.push(`${key} conflicted field needs at least two sources`);
@@ -243,12 +235,6 @@ export function validateVisualScribeDraft(
       const hasNewUserSource = field.sourceIds.some(
         (sourceId) => messages.get(sourceId)?.role === "user" && !previousUserSources.has(sourceId)
       );
-      const newUserMessages = field.sourceIds
-        .map((sourceId) => messages.get(sourceId))
-        .filter(
-          (message): message is ConversationMessage =>
-            message?.role === "user" && !previousUserSources.has(message.id)
-        );
       if (!hasNewUserSource) {
         if (field.status !== "confirmed") {
           errors.push(`${key} cannot downgrade a confirmed field without new user evidence`);
@@ -256,12 +242,6 @@ export function validateVisualScribeDraft(
         if (JSON.stringify(field.value) !== JSON.stringify(previousField.value)) {
           errors.push(`${key} cannot change a confirmed value without new user evidence`);
         }
-      } else if (
-        JSON.stringify(field.value) !== JSON.stringify(previousField.value) &&
-        FIELD_UPDATE_PATTERNS[key] &&
-        !newUserMessages.some((message) => FIELD_UPDATE_PATTERNS[key]!.test(message.content))
-      ) {
-        errors.push(`${key} cannot change from unrelated new user evidence`);
       }
     }
   }
@@ -328,6 +308,11 @@ function buildBrief(
   const fields = Object.fromEntries(
     VISUAL_BRIEF_FIELD_KEYS.map((key) => [key, fieldFromDraft(key, draft.fields[key], input)])
   ) as unknown as VisualBriefFields;
+  for (const item of draft.evidence || []) {
+    if (item.kind === "feeling" && item.fields.includes("atmosphere") && fields.atmosphere.status === "missing") {
+      fields.atmosphere = { value: [item.quote], status: "confirmed", sources: [sourceReference(item.sourceId,"atmosphere",input)] };
+    }
+  }
   const readiness = calculateVisualBriefReadiness(fields);
 
   return {
@@ -336,244 +321,44 @@ function buildBrief(
     version: previous.version + 1,
     status: readiness.ready ? "ready" : "collecting",
     fields,
+    intent: toIntent(draft),
     readiness,
     updatedAt: now,
   };
 }
 
-function matchingUserMessages(
-  messages: ConversationMessage[],
-  pattern: RegExp
-): ConversationMessage[] {
-  return messages.filter((message) => pattern.test(message.content));
-}
-
-function matchingClauses(messages: ConversationMessage[], pattern: RegExp): string[] {
-  return [...new Set(
-    messages.flatMap((message) =>
-      message.content
-        .split(/[，。；！？,.!?]/)
-        .map((clause) => clause.trim())
-        .filter((clause) => clause && pattern.test(clause))
-    )
-  )].slice(0, 3);
-}
-
-function matchingTerms(text: string, terms: string[]): string[] {
-  return terms.filter((term) => text.includes(term)).slice(0, 6);
-}
-
-function preferSpecificTerms(terms: string[]): string[] {
-  const unique = [...new Set(terms)];
-  return unique
-    .filter((term) => !unique.some((other) => other !== term && other.includes(term)))
-    .slice(0, 6);
-}
-
-function explicitAtmosphereTerms(text: string): string[] {
-  const knownTerms = matchingTerms(text, [
-    "宁静", "安静", "孤独", "宏大", "压抑", "轻快", "悲伤", "温暖", "寒冷", "失重",
-    "梦幻", "空旷", "紧张", "自由", "神秘", "疏离", "混乱", "平和", "沉重", "轻盈",
-    "史诗感", "史诗", "壮阔", "恢弘", "庄严", "肃穆", "震撼", "神圣", "辽阔", "磅礴",
-  ]);
-  const excludedSensoryTerms = new Set(["质感", "触感", "观感", "手感", "速度感", "空间感"]);
-  const feelingTerms = [...text.matchAll(/([\p{Script=Han}]{1,8}感)(?=[，。；！？,.!?\s]|$)/gu)]
-    .map((match) => match[1].replace(
-      /^(?:整体|画面|氛围|气氛|感觉|感受|情绪|有很强的|有强烈的|很强的|强烈的|非常|特别|一种|有|很)+/,
-      ""
-    ))
-    .filter((term) => !excludedSensoryTerms.has(term));
-  const novelFeelingTerms = feelingTerms.filter(
-    (term) => !knownTerms.some((known) => term.includes(known) || known.includes(term))
-  );
-  return preferSpecificTerms([...knownTerms, ...novelFeelingTerms]);
-}
-
-function fallbackBrief(input: VisualScribeInput, now = new Date().toISOString()): VisualBrief {
+function recoverBrief(input: VisualScribeInput, draft: VisualScribeDraft | null, errors: string[]): VisualBrief {
   const previous = input.previousBrief || createEmptyVisualBrief({
-    conversationId: input.conversationState.id,
-    musicProfileId: input.conversationState.musicProfileId,
-    now,
+    conversationId: input.conversationState.id, musicProfileId: input.conversationState.musicProfileId,
   });
-  const fields: VisualBriefFields = { ...previous.fields };
-  const userMessages = input.conversationState.messages
-    .filter((message) => message.role === "user");
-  const userText = userMessages.map((message) => message.content).join("；");
-  const canConfirm = (key: VisualBriefFieldKey) =>
-    fields[key].status === "missing" || fields[key].status === "suggested";
-
-  const explicitScenePattern =
-    /看见|想到|浮现|仿佛|像(?:是|一|个|片|座|条)|是一|有一|一(?:名|位|个|座|头|条|艘|片)|拿着|站在|坐在|躺在|盘踞|悬浮|飞过|穿过|包围|面对|怒吼|奔跑|行走/;
-  const compactSubjectPattern =
-    /^[\p{Script=Han}A-Za-z0-9·]{1,16}(?:和|与|及)[\p{Script=Han}A-Za-z0-9·]{1,16}$/u;
-  const subjectMessages = userMessages.filter((message) =>
-    explicitScenePattern.test(message.content) || compactSubjectPattern.test(message.content.trim())
-  );
-  const subjectMatch = subjectMessages
-    .map((message) => message.content.match(/(?:看见|想到|浮现出?|仿佛|像是|是|有)([^，。；！？,.!?]{2,80})/))
-    .find((match) => match?.[1]?.trim());
-  const subjectValue = subjectMatch?.[1]?.trim() || subjectMessages
-    .map((message) => message.content
-      .replace(/^[^，,]{1,12}感[，,]\s*/, "")
-      .split(/[。；！？.!?]/)[0]
-      .trim())
-    .find((value) => value.length >= 2);
-  if (subjectValue && canConfirm("subject")) {
-    fields.subject = {
-      value: subjectValue.slice(0, 240),
-      status: "confirmed",
-      sources: subjectMessages.map((message) => sourceReference(message.id, "subject", input)),
-    };
+  const fields = { ...previous.fields };
+  const intent = draft?.evidence?.length ? toIntent(draft) : previous.intent || { evidence: [], unresolvedQuestionIds: [] };
+  const unclassified = input.conversationState.messages.filter(m => m.role === "user" && !intent.evidence.some(e => e.sourceId === m.id))
+    .map(m => ({sourceId:m.id, quote:m.content}));
+  for (const key of VISUAL_BRIEF_FIELD_KEYS) {
+    const field = draft?.fields?.[key];
+    if (!field || errors.some(error => error.startsWith(key + " ")) || field.status === "missing") continue;
+    Object.assign(fields, { [key]: fieldFromDraft(key, field, input) });
   }
-
-  const spacePattern = /空间|远处|远方|近处|眼前|身边|前面|后面|前方|后方|之上|之下|上面|下面|中心|边缘|四周|深处|内部|外部|高处|低处|地面|天空|海面|城市|房间|室内|室外|边界|纵深|包围|开阔|狭窄|空旷|无边|失重/;
-  const spaceMessages = matchingUserMessages(userMessages, spacePattern);
-  const spaceClauses = matchingClauses(spaceMessages, spacePattern);
-  if (spaceClauses.length > 0 && canConfirm("space")) {
-    fields.space = {
-      value: spaceClauses.join("；").slice(0, 300),
-      status: "confirmed",
-      sources: spaceMessages.map((message) => sourceReference(message.id, "space", input)),
-    };
-  }
-
-  const compositionPattern = /中心|边缘|远处|远方|近处|前面|后面|前方|后方|之上|之下|上面|下面|前景|中景|背景|上方|下方|左侧|右侧|左上|左下|右上|右下|轮廓|层次|纵深|对称|围绕|俯视|仰视|平视|视角/;
-  const compositionMessages = matchingUserMessages(userMessages, compositionPattern);
-  const compositionClauses = matchingClauses(compositionMessages, compositionPattern);
-  if (compositionClauses.length > 0 && canConfirm("composition")) {
-    fields.composition = {
-      value: compositionClauses.join("；").slice(0, 300),
-      status: "confirmed",
-      sources: compositionMessages.map((message) => sourceReference(message.id, "composition", input)),
-    };
-  }
-
-  const motionTerms = matchingTerms(userText, [
-    "散开", "扩散", "展开", "流动", "移动", "退去", "推进", "旋转", "上升", "下沉",
-    "收紧", "收束", "抬升", "爆发", "漂浮", "静止", "摇晃", "穿过", "靠近", "远离", "延伸",
-  ]);
-  const motionMessages = matchingUserMessages(userMessages, new RegExp(motionTerms.join("|") || "(?!)"));
-  if (motionTerms.length > 0 && canConfirm("motion")) {
-    fields.motion = {
-      value: motionTerms,
-      status: "confirmed",
-      sources: motionMessages.map((message) => sourceReference(message.id, "motion", input)),
-    };
-  }
-
-  const materialTerms = matchingTerms(userText, [
-    "金属", "玻璃", "水", "雾", "烟", "颗粒", "丝绸", "石头", "岩石", "木头",
-    "透明", "粗糙", "柔软", "坚硬", "湿润", "干燥", "质地", "触感",
-  ]);
-  const materialMessages = matchingUserMessages(userMessages, new RegExp(materialTerms.join("|") || "(?!)"));
-  if (materialTerms.length > 0 && canConfirm("materials")) {
-    fields.materials = {
-      value: materialTerms,
-      status: "confirmed",
-      sources: materialMessages.map((message) => sourceReference(message.id, "materials", input)),
-    };
-  }
-
-  const paletteTerms = matchingTerms(userText, [
-    "深蓝", "浅蓝", "红色", "橙色", "黄色", "绿色", "蓝色", "紫色", "黑色", "白色",
-    "灰色", "金色", "银色", "冷色", "暖色", "深色", "明亮", "暗色",
-  ]);
-  const paletteMessages = matchingUserMessages(userMessages, new RegExp(paletteTerms.join("|") || "(?!)"));
-  if (paletteTerms.length > 0 && canConfirm("palette")) {
-    fields.palette = {
-      value: paletteTerms,
-      status: "confirmed",
-      sources: paletteMessages.map((message) => sourceReference(message.id, "palette", input)),
-    };
-  }
-
-  const lightingPattern = /光|亮|暗|阴影|发光|闪烁|照亮|照射/;
-  const lightingMessages = matchingUserMessages(userMessages, lightingPattern);
-  const lightingClauses = matchingClauses(lightingMessages, lightingPattern);
-  if (lightingClauses.length > 0 && canConfirm("lighting")) {
-    fields.lighting = {
-      value: lightingClauses.join("；").slice(0, 300),
-      status: "confirmed",
-      sources: lightingMessages.map((message) => sourceReference(message.id, "lighting", input)),
-    };
-  }
-
-  const atmosphereTerms = explicitAtmosphereTerms(userText);
-  const atmosphereMessages = matchingUserMessages(userMessages, new RegExp(atmosphereTerms.join("|") || "(?!)"));
-  if (atmosphereTerms.length > 0 && canConfirm("atmosphere")) {
-    fields.atmosphere = {
-      value: atmosphereTerms,
-      status: "confirmed",
-      sources: atmosphereMessages.map((message) => sourceReference(message.id, "atmosphere", input)),
-    };
-  }
-
-  const meaningMessages = userMessages.filter((message) =>
-    hasExplicitPersonalMeaning(message.content)
-  );
-  if (meaningMessages.length > 0 && canConfirm("personalMeaning")) {
-    fields.personalMeaning = {
-      value: meaningMessages.map((message) => message.content.trim()).filter(Boolean).join("；").slice(0, 600),
-      status: "confirmed",
-      sources: meaningMessages.map((message) => sourceReference(message.id, "personalMeaning", input)),
-    };
-  }
-  const mustIncludeMessages = userMessages.filter((message) =>
-    /最想保留|必须保留|一定要|必须|不能丢|不想丢/.test(message.content)
-  );
-  const mustIncludeValues = mustIncludeMessages
-    .map((message) => message.content.match(/(?:最想保留|必须保留|一定要|必须|不能丢掉?|不想丢掉?)([^，。；！？,.!?]{1,100})/)?.[1]?.trim())
-    .filter((value): value is string => Boolean(value))
-    .slice(0, 6);
-  if (mustIncludeValues.length > 0 && canConfirm("mustInclude")) {
-    fields.mustInclude = {
-      value: mustIncludeValues,
-      status: "confirmed",
-      sources: mustIncludeMessages.map((message) => sourceReference(message.id, "mustInclude", input)),
-    };
-  }
-  const explicitAvoidMessages = userMessages.filter((message) =>
-    /不要|不能出现|避免|排除|不希望/.test(message.content)
-  );
-  if (explicitAvoidMessages.length > 0 && canConfirm("mustAvoid")) {
-    fields.mustAvoid = {
-      value: explicitAvoidMessages.map((message) => message.content.trim().slice(0, 120)).slice(0, 6),
-      status: "confirmed",
-      sources: explicitAvoidMessages.map((message) => sourceReference(message.id, "mustAvoid", input)),
-    };
-  }
-
   const readiness = calculateVisualBriefReadiness(fields);
-  return {
-    ...previous,
-    parentVersionId: previous.version > 0 ? `${previous.id}@${previous.version}` : undefined,
-    version: previous.version + 1,
-    status: readiness.ready ? "ready" : "collecting",
-    fields,
-    readiness,
-    updatedAt: now,
-  };
+  return { ...previous, fields, readiness, status: readiness.ready ? "ready" : "collecting",
+    version: previous.version + 1, updatedAt: new Date().toISOString(),
+    parentVersionId: previous.version ? previous.id + "@" + previous.version : undefined,
+    intent: { ...intent, unclassified } };
 }
 
-function mergeExplicitUserEvidence(
-  brief: VisualBrief,
-  input: VisualScribeInput
-): VisualBrief {
-  const merged = fallbackBrief(
-    { ...input, previousBrief: brief },
-    brief.updatedAt
-  );
-  return {
-    ...merged,
-    parentVersionId: brief.parentVersionId,
-    version: brief.version,
-  };
+function toIntent(draft: VisualScribeDraft) {
+  const evidence = draft.evidence || [];
+  return { evidence, unresolvedQuestionIds: evidence.filter(item => item.kind === "question").map(item => item.sourceId) };
 }
 
 export async function runVisualScribeAgent(
   input: VisualScribeInput,
   complete: CompleteVisualScribe = callLLM
 ): Promise<VisualScribeResult> {
+  if (input.previousBrief && (input.previousBrief.conversationId !== input.conversationState.id ||
+    input.previousBrief.musicProfileId !== input.conversationState.musicProfileId)) throw new Error("Visual evidence belongs to another conversation");
+  let partial: VisualScribeDraft | null = null;
   const basePrompt = buildVisualScribePrompt(input);
   let lastErrors: string[] = [];
   let lastModel = "unknown";
@@ -589,14 +374,16 @@ export async function runVisualScribeAgent(
           : `${basePrompt}\n\n上一版未通过验证：\n${lastErrors.map((error) => `- ${error}`).join("\n")}\n请修复并重新返回完整 JSON。`,
         userMessage: "更新 VisualBrief。只返回 JSON。",
         temperature: attempt === 1 ? 0.25 : 0.1,
-        maxTokens: 2600,
-        ...(complete === callLLM ? { signal: AbortSignal.timeout(10_000) } : {}),
+        maxTokens: 3600,
+        ...(complete === callLLM ? { signal: AbortSignal.timeout(20000) } : {}),
       });
       lastModel = response.model;
       const draft = parseDraft(response.content);
+      if (!draft && partial) break;
       lastErrors = validateVisualScribeDraft(draft, input);
+      partial = draft;
       if (draft && lastErrors.length === 0) {
-        const brief = mergeExplicitUserEvidence(buildBrief(draft, input), input);
+        const brief = buildBrief(draft, input);
         return {
           brief,
           model: response.model,
@@ -607,13 +394,13 @@ export async function runVisualScribeAgent(
         };
       }
     } catch (error) {
-      lastErrors = [error instanceof Error ? error.message : "VisualBrief model request failed"];
+      if (!partial) lastErrors = [error instanceof Error ? error.message : "VisualBrief model request failed"];
       break;
     }
   }
 
   return {
-    brief: fallbackBrief(input),
+    brief: recoverBrief(input, partial, lastErrors),
     model: lastModel,
     attempts,
     profileVersion: VISUAL_SCRIBE_PROFILE_VERSION,

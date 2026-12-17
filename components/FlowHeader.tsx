@@ -80,7 +80,7 @@ export default function FlowHeader({
     : activeStep;
 
   return (
-    <header className={`flex justify-between gap-4 lg:gap-6 2xl:gap-8 ${compact ? "h-14 items-center" : "items-start"}`}>
+    <header className={`mv-flow-header flex justify-between gap-4 lg:gap-6 2xl:gap-8 ${compact ? "h-14 items-center" : "items-start"}`}>
       <div className={compact ? "min-w-[190px]" : "min-w-[210px] 2xl:min-w-[290px]"}>
         <h1
           className={`font-serif leading-none tracking-tight drop-shadow-[0_3px_18px_rgba(255,194,119,0.16)] ${compact ? "text-2xl" : "text-3xl 2xl:text-4xl"} ${
@@ -96,11 +96,11 @@ export default function FlowHeader({
         )}
       </div>
 
-      <nav className={`hidden flex-1 justify-center xl:flex ${compact ? "items-center gap-2" : "items-start gap-2 2xl:gap-6"}`}>
+      <nav aria-label={language === "zh" ? "当前进度" : "Progress"} className={`hidden flex-1 justify-center xl:flex ${compact ? "items-center gap-2" : "items-start gap-2 2xl:gap-6"}`}>
         {steps.map((step, index) => {
           const active = activeIndex === index + 1;
           return (
-            <div key={step.index} className={`flex gap-2 ${compact ? "items-center" : "items-start 2xl:gap-6"}`}>
+            <div key={step.index} aria-current={active ? "step" : undefined} className={`flex gap-2 ${compact ? "items-center" : "items-start 2xl:gap-6"}`}>
               <div className={`flex items-start gap-2 ${compact ? "min-w-[96px]" : "min-w-[104px] 2xl:min-w-[146px] 2xl:gap-3"}`}>
                 <div
                   className={`flex shrink-0 items-center justify-center rounded-full border ${compact ? "h-9 w-9" : "h-11 w-11 2xl:h-14 2xl:w-14"} ${
@@ -129,6 +129,15 @@ export default function FlowHeader({
           );
         })}
       </nav>
+      <div className="mv-progress xl:hidden" aria-current="step">
+        <span className="tabular-nums">{steps[activeIndex - 1].index} / 04</span>
+        {steps[activeIndex - 1].title[language]}
+        <div aria-hidden="true" className="flex flex-1 gap-1">
+          {steps.map((step, i) => (
+            <span key={step.index} className={`h-1 flex-1 rounded-full ${i < activeIndex ? "bg-[#edb96e]" : "bg-current opacity-20"}`} />
+          ))}
+        </div>
+      </div>
 
       <div className="flex shrink-0 items-center gap-2">
         {utilityLink && (
@@ -139,7 +148,7 @@ export default function FlowHeader({
                 ? "border-[#b18b72]/45 bg-[#241f29]/70 text-[#f4d6aa] hover:border-[#ffd083]/80 hover:bg-[#3a2d32]"
                 : "border-[#c8b7a8] bg-white text-[#5d5060] hover:border-[#9f6f45]"
             }`}
-            title="打开独立的图片生成音乐测试工具"
+            title={language === "zh" ? "打开图片生成音乐测试工具" : "Open Audio Lab"}
             aria-label={utilityLink.label}
           >
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

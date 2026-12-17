@@ -15,7 +15,7 @@ from .semantic import ClapSemanticAnalyzer, SectionWindow, SemanticAnalysisUnava
 
 
 SCHEMA_VERSION = "2.0.0"
-SIGNAL_ANALYZER_VERSION = "0.1.0"
+SIGNAL_ANALYZER_VERSION = "0.2.0"
 ANALYSIS_SAMPLE_RATE = 22_050
 MAX_AUDIO_SECONDS = 60
 HOP_LENGTH = 512
@@ -76,6 +76,22 @@ def _safe_correlation(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.corrcoef(left, right)[0, 1])
 
 
+def representative_start(audio: np.ndarray, sr: int) -> int:
+    """Pick a contiguous window closest to the track's energy and spectral change distribution."""
+    if audio.size <= sr * MAX_AUDIO_SECONDS:
+        return 0
+    seconds = audio[: (audio.size // sr) * sr].reshape(-1, sr)
+    rms = np.sqrt(np.mean(seconds ** 2, axis=1))
+    detail = np.sqrt(np.mean(np.diff(seconds, axis=1) ** 2, axis=1))
+    features = np.log(np.stack([rms, detail], axis=1) + 1e-6)
+    target = np.percentile(features, [25, 50, 75], axis=0)
+    starts = range(len(features) - MAX_AUDIO_SECONDS + 1)
+    def distance(start: int) -> float:
+        percentiles = np.percentile(features[start:start + MAX_AUDIO_SECONDS], [25, 50, 75], axis=0)
+        return float(np.linalg.norm(percentiles - target))
+    return min(starts, key=distance) * sr
+
+
 class MusicAnalyzer:
     def __init__(self, semantic_analyzer: ClapSemanticAnalyzer | None = None) -> None:
         self.semantic_analyzer = semantic_analyzer or ClapSemanticAnalyzer()
@@ -119,12 +135,13 @@ class MusicAnalyzer:
         full_duration = librosa.get_duration(y=audio, sr=sample_rate)
         warnings: list[dict[str, str]] = []
 
+        start = representative_start(audio, sample_rate)
         if full_duration > MAX_AUDIO_SECONDS:
-            audio = audio[: MAX_AUDIO_SECONDS * sample_rate]
+            audio = audio[start:start + MAX_AUDIO_SECONDS * sample_rate]
             warnings.append(
                 {
                     "code": "audio_truncated",
-                    "message": f"Prototype analysis is limited to the first {MAX_AUDIO_SECONDS} seconds.",
+                    "message": f"Analyzed a representative contiguous window starting at {start / sample_rate:.2f}s.",
                     "severity": "warning",
                     "analyzer": "librosa",
                 }
@@ -206,6 +223,9 @@ class MusicAnalyzer:
             "name": original_name or audio_path.name,
             "sourceKind": source_kind,
             "durationSeconds": round(duration, 3),
+            "fullDurationSeconds": round(full_duration, 3),
+            "analysisStartSeconds": round(start / sample_rate, 3),
+            "analysisEndSeconds": round(start / sample_rate + duration, 3),
             "byteSize": audio_path.stat().st_size,
             "contentHash": content_hash,
         }
@@ -287,8 +307,9 @@ class MusicAnalyzer:
         ]
 
         key, mode, key_confidence = self._estimate_key(chroma)
-        beat_confidence = self._beat_confidence(beat_times)
+        regularity = self._beat_confidence(beat_times)
         beat_strength = self._beat_strength(onset_envelope, beat_frames)
+        beat_confidence = regularity * beat_strength
         onset_rate = len(onset_frames) / max(duration, 1)
         onset_density, onset_confidence = self._onset_density(onset_rate)
 
@@ -317,8 +338,9 @@ class MusicAnalyzer:
 
         return {
             "rhythm": {
-                "bpm": _analyzed(round(bpm, 2) if bpm > 0 else None, beat_confidence, "signal-rhythm"),
-                "beatStrength": _analyzed(beat_strength, min(1.0, beat_confidence + 0.1), "signal-rhythm"),
+                "bpm": _analyzed(round(bpm, 2) if bpm > 0 and beat_confidence > 0 else None, beat_confidence, "signal-rhythm"),
+                "beatStrength": _analyzed(beat_strength, regularity, "signal-rhythm"),
+                "beatRegularity": regularity,
                 "onsetDensity": _analyzed(onset_density, onset_confidence, "signal-rhythm"),
                 "beatsSeconds": [round(float(value), 3) for value in beat_times],
                 "tempoCurve": self._tempo_curve(onset_envelope, sample_rate, duration, bpm),
@@ -332,6 +354,7 @@ class MusicAnalyzer:
                 "harmonicStability": _analyzed(1 - float(np.mean(_normalized(harmonic_change))), 0.65, "signal-tonality"),
             },
             "dynamics": {
+                "rangeDb": round(float(np.percentile(rms_db, 95) - np.percentile(rms_db, 5)), 3),
                 "averageEnergy": _analyzed(average_energy, 0.9, "signal-dynamics"),
                 "dynamicComplexity": _analyzed(dynamic_complexity, 0.85, "signal-dynamics"),
                 "energyCurve": _curve(energy_normalized, duration),
@@ -509,8 +532,14 @@ class MusicAnalyzer:
         valid_frames = beat_frames[beat_frames < len(onset_envelope)]
         if len(valid_frames) == 0:
             return 0.0
-        reference = float(np.percentile(onset_envelope, 95)) or 1.0
-        return _clip01(float(np.mean(onset_envelope[valid_frames])) / reference)
+        # Contrast on-beat attacks with the local off-beat floor, not the track's own peak.
+        if valid_frames.size < 3:
+            return 0.0
+        midpoints = (valid_frames[:-1] + valid_frames[1:]) // 2
+        on = float(np.median(onset_envelope[valid_frames[1:]]))
+        off = float(np.median(onset_envelope[midpoints]))
+        spread = float(np.std(onset_envelope))
+        return _clip01((on - off) / (on + off + spread + 1e-8))
 
     @staticmethod
     def _onset_density(onsets_per_second: float) -> tuple[str, float]:

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AudioUploader from "@/components/AudioUploader";
+import FlowDialog from "@/components/FlowDialog";
 import FlowHeader from "@/components/FlowHeader";
 import { audioCatalog, getAudioPlaybackUrl, type AudioCatalogItem } from "@/lib/audio/catalog";
 import {
@@ -381,20 +382,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
     return () => window.clearInterval(timer);
   }, [analyzing]);
 
-  useEffect(() => {
-    if (!showExpandedAudioPicker) return;
 
-    const previousOverflow = document.body.style.overflow;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setActiveInputMode(null);
-    };
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [showExpandedAudioPicker]);
 
   const handleFileSelect = async (
     file: File | null,
@@ -502,6 +490,13 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
           }),
         });
         if (!analysisRecord.ok) throw new Error(`HTTP ${analysisRecord.status}`);
+        const { interpretation } = await analysisRecord.json();
+        if (interpretation && richResult.status === "fulfilled") {
+          richResult.value.interpretation = interpretation;
+          sessionStorage.setItem("musicProfile", JSON.stringify(richResult.value));
+          if (interpretation.summary) analysis.description = interpretation.summary;
+          sessionStorage.setItem("musicAnalysis", JSON.stringify(analysis));
+        }
       } catch {
         console.warn("Audio analysis record was not persisted.");
       }
@@ -1246,7 +1241,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
             <div className="absolute top-1 h-[430px] w-[760px] rounded-full bg-[#ffbd68]/16 blur-3xl" />
             <div className="absolute top-[58px] h-[300px] w-[940px] rounded-[50%] border border-[#f3b66e]/12 bg-[#7d604a]/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]" />
             <div className="absolute top-[100px] h-[380px] w-[980px] rounded-[50%] bg-[radial-gradient(ellipse_at_center,rgba(255,194,106,0.18),rgba(128,88,67,0.14)_44%,transparent_72%)]" />
-            <div className="group/crystal absolute top-[-18px] w-[610px] cursor-default opacity-95 drop-shadow-[0_34px_76px_rgba(0,0,0,0.36)]">
+            <div className="group/crystal absolute top-[-48px] w-[min(510px,95vw)] cursor-default opacity-95 drop-shadow-[0_34px_76px_rgba(0,0,0,0.36)]">
               <div className="absolute left-1/2 top-[14%] h-[360px] w-[360px] -translate-x-1/2 rounded-full border border-[#ffd98b]/0 bg-[#ffbf68]/0 opacity-0 blur-[1px] transition-all duration-500 group-hover/crystal:border-[#ffd98b]/55 group-hover/crystal:bg-[#ffbf68]/10 group-hover/crystal:opacity-100" />
               <div className="absolute left-1/2 top-[28%] h-[260px] w-[360px] -translate-x-1/2 rounded-[50%] bg-[#ffd27a]/0 blur-3xl transition-all duration-500 group-hover/crystal:bg-[#ffd27a]/22" />
                 <Image
@@ -1261,9 +1256,9 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
             </div>
             <div className="absolute top-[388px] h-[126px] w-[820px] rounded-[50%] border border-[#e1a763]/35 bg-[#85664d]/36 shadow-[0_30px_90px_rgba(0,0,0,0.4)]" />
             <div className="absolute top-[418px] h-[68px] w-[720px] rounded-[50%] bg-[#f5b75e]/18 blur-md" />
-            <div className={`relative z-10 w-full pb-2 ${showStudyMusicSelection ? "max-w-[1120px]" : "max-w-[820px]"}`}>
+            <div className={`relative z-10 w-full rounded-3xl bg-[#191420]/90 p-4 shadow-[0_18px_50px_#100a1555] backdrop-blur-md sm:p-6 ${showStudyMusicSelection ? "max-w-[1120px]" : "max-w-[820px]"}`}>
               {!showStudyMusicSelection && (
-                <p className="mb-4 text-center text-sm font-medium text-[#ffe7bd]/95 drop-shadow-[0_2px_5px_rgba(17,12,20,0.92)]">{copy.productHint}</p>
+                <p className="mb-2 text-center text-sm font-medium text-[#ffe7bd]/95 drop-shadow-[0_2px_5px_rgba(17,12,20,0.92)]">{copy.productHint}</p>
               )}
               {studyMode === false && !selectedPath && (
                 <div className="mb-3">
@@ -1282,11 +1277,11 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                             sessionStorage.setItem("listeningPath", path);
                             sessionStorage.setItem("interactiveCondition", CONDITION_BY_PATH[path]);
                           }}
-                          className="group min-h-[118px] border border-[#d7a66d]/40 bg-[#211c27]/82 px-3 py-3 text-left text-[#d6bd9f] transition hover:-translate-y-1 hover:border-[#ffd083]/76 hover:bg-[#352936] hover:shadow-[0_18px_40px_rgba(0,0,0,0.28)] sm:px-6 sm:py-4"
+                          className="group min-h-[118px] rounded-2xl border border-[#d7a66d]/40 bg-[#211c27]/82 px-3 py-3 text-left text-[#d6bd9f] transition hover:-translate-y-1 hover:border-[#ffd083]/76 hover:bg-[#352936] hover:shadow-[0_18px_40px_rgba(0,0,0,0.28)] sm:px-6 sm:py-4"
                         >
                           <span className="block text-xs font-semibold text-[#d6ae7f]">{pathCopy.title}</span>
                           <span className="mt-1 block text-base font-semibold text-[#ffe5bd] sm:text-lg">{pathCopy.label}</span>
-                          <span className="mt-2 block text-[11px] leading-relaxed text-current/72 sm:text-xs">{pathCopy.description}</span>
+                          <span className="mt-2 block text-xs leading-relaxed text-[#ebcda9] sm:text-sm">{pathCopy.description}</span>
                         </button>
                       );
                     })}
@@ -1440,7 +1435,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                 </div>
                 )}
               <p className="mb-2 text-center text-xs text-[#d8bb9a]">{copy.audioEntryTitle}</p>
-              <div className={`grid grid-cols-3 ${studyMusicSelectionOpen ? "gap-2" : "gap-3"}`}>
+              <div className={`grid sm:grid-cols-3 ${studyMusicSelectionOpen ? "gap-2" : "gap-3"}`}>
                 {INPUT_MODES.map((mode) => {
                   const active = activeInputMode === mode;
                   const modeCopy = copy.modes[mode];
@@ -1457,7 +1452,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                         active
                           ? "border-[#ffd083] bg-[#4e382f]/92 text-[#fff1d5] shadow-[0_0_34px_rgba(255,194,103,0.38)]"
                           : "border-[#d7a66d]/40 bg-[#211c27]/74 text-[#d6bd9f] hover:border-[#ffd083]/70 hover:bg-[#302737]"
-                      } ${studyMode === true && showStudyMusicSelection ? "min-h-[62px] py-2" : "min-h-[86px] py-3 sm:py-4"} ${analyzing ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+                      } ${studyMode === true && showStudyMusicSelection ? "min-h-[62px] py-2" : "min-h-[60px] py-2 sm:min-h-[86px] sm:py-4"} ${analyzing ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
                     >
                       <span className="block text-base font-semibold leading-tight">{modeCopy.title}</span>
                       <span className="mt-1 block text-xs leading-snug text-current/70">{modeCopy.desc}</span>
@@ -1498,17 +1493,9 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
         </section>
 
         {showExpandedAudioPicker && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0910]/82 p-3 backdrop-blur-md sm:p-6"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setActiveInputMode(null);
-            }}
-          >
+          <FlowDialog label={activeInputMode === "examples" ? copy.examplesTitle : copy.modes.search.title} onDismiss={() => setActiveInputMode(null)}>
             <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="audio-picker-title"
-              className="flex h-[min(86vh,800px)] w-full max-w-[1240px] flex-col overflow-hidden border border-[#d4a064]/55 bg-[#1c1721]/98 shadow-[0_32px_100px_rgba(0,0,0,0.62)]"
+              className="flex h-[min(90dvh,800px)] rounded-2xl w-full max-w-[1240px] flex-col overflow-hidden border border-[#d4a064]/55 bg-[#1c1721]/98 shadow-[0_32px_100px_rgba(0,0,0,0.62)]"
             >
               <header className="flex shrink-0 items-start justify-between gap-6 border-b border-[#d0a06c]/28 px-5 py-4 sm:px-7 sm:py-5">
                 <div>
@@ -1521,7 +1508,6 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                 </div>
                 <button
                   type="button"
-                  autoFocus
                   onClick={() => setActiveInputMode(null)}
                   title={copy.closeAudioPicker}
                   aria-label={copy.closeAudioPicker}
@@ -1549,7 +1535,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
               )}
 
               {activeInputMode === "search" && (
-                <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                   <div className="shrink-0 border-b border-[#d0a06c]/22 px-5 py-4 sm:px-7">
                     <div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
                       {MUSIC_SEARCH_TAG_GROUPS.map((group) => (
@@ -1581,7 +1567,7 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                     </div>
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-7">
+                  <div className="shrink-0 px-5 py-4 sm:px-7">
                     <div className="grid gap-4 xl:grid-cols-2">
                       {searchLoading && (
                         <div className="col-span-full border border-[#d0a06c]/28 bg-[#18131f]/70 px-4 py-8 text-center text-sm text-[#ccb092]">
@@ -1614,11 +1600,11 @@ export default function HomePageClient({ audioLabEnabled = false }: { audioLabEn
                 </div>
               )}
             </section>
-          </div>
+          </FlowDialog>
         )}
 
         {analyzing && (
-          <div className="fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#f0bc72]/35 bg-[#1d1825]/86 px-5 py-3 text-sm text-[#ffe0b1] shadow-[0_14px_48px_rgba(0,0,0,0.35)] backdrop-blur">
+          <div role="status" className="fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#f0bc72]/35 bg-[#1d1825]/86 px-5 py-3 text-sm text-[#ffe0b1] shadow-[0_14px_48px_rgba(0,0,0,0.35)] backdrop-blur">
             <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />

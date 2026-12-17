@@ -13,7 +13,8 @@ const audioServiceEnv = {
   ...process.env,
   AUDIO_ANALYSIS_PORT: audioPort,
   HF_HOME: process.env.HF_HOME || ".cache/huggingface",
-  CLAP_DISABLED: process.env.CLAP_DISABLED || "1",
+  HF_HUB_OFFLINE: process.env.HF_HUB_OFFLINE || "1",
+  CLAP_DISABLED: process.env.CLAP_DISABLED || "0",
   CLAP_PRELOAD: process.env.CLAP_PRELOAD || "0",
 };
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveCommentFeedback, validateCommentInfluence } from "../lib/conversation/comment-feedback.ts";
+import { resolveCommentFeedback, composeCommentInfluence, deliveredContribution, splitPromptParts } from "../lib/conversation/comment-feedback.ts";
 import type { ConversationState } from "../lib/contracts/conversation-state.ts";
 import { buildPromptDirectorInput, buildPromptDirectorInstruction } from "../lib/prompts/image-gen.ts";
 import type { VisualBrief } from "../lib/contracts/visual-brief.ts";
@@ -27,13 +27,39 @@ test("feedback targets the exact message, including an older turn, in either con
   assert.equal(resolveCommentFeedback(state, { early: "like", late: "like", bach: "like" }).liked.length, 2);
 });
 
-test("influence requires a real prompt clause or an explicit omission", () => {
-  const liked = [{ messageId: "early" }];
-  const detail = "two thin ripples overlap";
-  assert.equal(validateCommentInfluence(liked, [{ messageId: "early", detail }], `In the foreground, ${detail}.`), true);
-  assert.equal(validateCommentInfluence(liked, [{ messageId: "early", detail }], "A quiet bridge."), false);
-  assert.equal(validateCommentInfluence(liked, [{ messageId: "late", detail: null }], ""), false);
-  assert.equal(validateCommentInfluence(liked, [{ messageId: "early", detail: null }], ""), true);
+test("knight: the rendered accent and its attribution come from a single value", () => {
+  const base = "A knight stands before a castle.";
+  for (const first of ["a", "A"]) {
+    const detail = first + " faint amber side archway glows behind the main gate";
+    const entry = { messageId: "early", detail };
+    const parts = splitPromptParts([
+      {messageId:null, text:base},
+      {messageId:"early", text:detail},
+      {messageId:"unknown", text:"A second castle."},
+    ]);
+    const {prompt, contributions} = composeCommentInfluence(parts.finalPrompt, [entry], parts.commentInfluence, () => []);
+    assert.equal(prompt, base + " " + detail + ".");
+    assert.deepEqual(deliveredContribution(contributions[0], prompt), {...entry, status: "applied"});
+    assert.deepEqual(deliveredContribution(contributions[0], base), {messageId: "early", detail: null, status: "rewritten"});
+  }
+});
+
+test("optional feedback cannot invalidate the scene or a different liked message", () => {
+  const base = "A quiet bridge.";
+  const liked = [{messageId:"early"}, {messageId:"bach"}];
+  const invalid = {messageId:"early", detail:"A forbidden portrait."};
+  const good = {messageId:"bach", detail:"A long shadow falls."};
+  for (const [items, status] of [
+    [[], "invalid"], [[invalid,invalid], "invalid"], [[invalid], "blocked"],
+    [[{messageId:"early",detail:null}], "declined"], [[{messageId:"early",detail:42}], "invalid"],
+  ] as const) {
+    const result = composeCommentInfluence(base, liked, [good, ...items], candidate =>
+      candidate.includes("portrait") ? ["unauthorized human"] : []);
+    assert.equal(result.prompt, base + " " + good.detail);
+    assert.deepEqual(result.contributions.map(item => item.status), [status, "applied"]);
+  }
+  assert.equal(composeCommentInfluence(base, liked, null, () => []).prompt, base);
+  assert.deepEqual(composeCommentInfluence(base, [], [good], () => []), {prompt:base, contributions:[]});
 });
 
 test("rejected-only visual evidence is removed while user-authored anchors survive", () => {
@@ -57,7 +83,7 @@ test("rejected-only visual evidence is removed while user-authored anchors survi
   assert.deepEqual(liked.likedComments, likedComments);
   assert.equal(liked.userNote, input.userNote);
   assert.deepEqual(liked.coCreation, input.coCreation);
-  assert.match(buildPromptDirectorInstruction(liked), /Copy each adopted detail verbatim/);
+  assert.match(buildPromptDirectorInstruction(liked), /array of sentences/);
   const baseline = buildPromptDirectorInput([], [], {}, "A quiet bridge.", {}, { ...coCreation, likedComments }, "direct_baseline");
   assert.deepEqual(baseline, buildPromptDirectorInput([], [], {}, "", {}, undefined, "direct_baseline"));
   assert.doesNotMatch(buildPromptDirectorInstruction(baseline), /Comment preferences:/);

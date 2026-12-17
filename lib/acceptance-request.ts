@@ -3,6 +3,7 @@ export const QUICK_ACCEPTANCE_HEADER_VALUE = "real-services-no-persistence";
 
 const REAL_SERVICE_PATHS = new Set([
   "/api/analyze",
+  "/api/experiment/audio-analysis",
   "/api/analyze/remote",
   "/api/audio/upload-ticket",
   "/api/comment",

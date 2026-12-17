@@ -147,7 +147,7 @@ export async function POST(request: NextRequest) {
             ? recordGuideMessage(state, { speakerId, content: comment })
             : recordMusicianMessage(state, { speakerId, content: comment });
           let updatedBrief;
-          if (!isSingle && nextState.turnOwner === "user") {
+          if (!isSingle && nextState.status === "updating-brief") {
             const previousBrief = parseVisualBrief(body.visualBrief);
             const scribe = await runVisualScribeAgent({
               conversationState: nextState,
@@ -161,8 +161,9 @@ export async function POST(request: NextRequest) {
               musicContext,
               musicianIdentities: Object.fromEntries(state.selectedMusicianIds.map((id) => [id, getMusicianAgentProfile(id)?.identityContext || id])),
             }, "after_musicians");
-            nextState = applyHostInvitation(nextState, host.userInvitation);
+            if (!host.decision) throw new Error("Missing host decision");
             nextState = { ...nextState, visualBriefRef: { id: updatedBrief.id, version: updatedBrief.version } };
+            nextState = applyHostInvitation(nextState, host.userInvitation, host.decision);
             if (!skipPersistence) {
               await insertVisualBriefVersion({
                 trialId: state.trialId,
