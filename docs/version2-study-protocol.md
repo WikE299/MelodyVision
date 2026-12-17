@@ -1,6 +1,15 @@
 # MelodyVision V2 Study Protocol
 
-The active protocol is `v2-23-comment-feedback`. It retains the streamlined questionnaires, reflective supplement, and hosted dialogue of V2-22. Both paths now record likes and dislikes by comment ID. At generation time, a like can contribute a secondary drawable detail and a dislike excludes that comment as an independent visual source. User-authored evidence takes precedence. Neither reaction is passed to the music-only Baseline.
+This isolated candidate uses `v2-24-adaptive-dialogue`. The preceding `v2-23-comment-feedback` stays readable. It retains the streamlined questionnaires, reflective supplement, and hosted dialogue of V2-22. Both paths now record likes and dislikes by comment ID. At generation time, a like can contribute a secondary drawable detail and a dislike excludes that comment as an independent visual source. User-authored evidence takes precedence. Neither reaction is passed to the music-only Baseline.
+
+## V2.24 preflight (pilot only)
+
+- Keep the original V2.23 service and its database separate. Never switch a participant in progress. Do not pool versions. Verify the protocol on each exported Trial.
+- In the analysis service directory, provision the Python environment and the Hugging Face checkpoint for laion/clap-htsat-fused (safetensors). Use HF_HOME=.cache/huggingface. The local startup script defaults to offline inference; it will not download weights during a study. Override CLAP_DISABLED only deliberately. The Vercel Python fallback does not provide CLAP by default: use a separate preflighted analysis service rather than combining its data with local CLAP trials.
+- Verify analyzers includes CLAP and melodyvision-derived 0.2.0. Section times are relative to the analysis window; add audio.analysisStartSeconds for source positions. The contiguous window is selected by energy and spectral change distribution, not musical climax. CLAP labels are relative candidates, not verified emotions.
+- MusicProfile.interpretation records the joint music description and curator decision, attempts and degraded state. A degraded medium is unscored and must be flagged during pilot review. A Trial shares the locked music decision, not user or conversation input, with its paired reference.
+- Multi starts with all selected musicians. The host can ask or offer generation after listening; when invited again, one or two musicians may respond. The four user rounds are a ceiling, not a target. The final optional amendment is separate. Inspect facilitator.decisions, VisualBrief.intent and per-version fallback metadata. Do not treat questions or unclassified text as adopted preferences.
+- Before release: test the live model on consented cases, review medium suitability independently, inspect pair isolation and trial/participant exports, and run both orderings in a pilot. Fixture acceptance validates navigation only; it does not validate model judgment.
 
 ## Research design
 

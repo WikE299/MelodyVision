@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { resolveCommentFeedback, validateCommentInfluence } from "@/lib/conversation/comment-feedback";
+import { composeCommentInfluence, deliveredContribution, resolveCommentFeedback, splitPromptParts } from "@/lib/conversation/comment-feedback";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -33,7 +33,7 @@ import {
 } from "@/lib/prompts/style-catalog";
 import {
   isMusicOnlyStyleDecision,
-  selectMusicOnlyStyleDecision,
+  curateMusic,
 } from "@/lib/prompts/style-matcher";
 import { insertGenerationRun } from "@/lib/db/generation-runs";
 import { getAudioAnalysisForTrial } from "@/lib/db/research-data";
@@ -455,8 +455,13 @@ function parsePromptDirectorBrief(content: string): PromptDirectorBrief | null {
     .trim();
 
   try {
-    const parsed = JSON.parse(cleaned) as PromptDirectorBrief;
+    const parsed = JSON.parse(cleaned);
     if (!parsed || typeof parsed !== "object") return null;
+    if (Array.isArray(parsed.finalPrompt)) {
+      return { ...parsed, ...splitPromptParts(parsed.finalPrompt) };
+    }
+    // Plain prompts have no sentence-level attribution.
+    delete parsed.commentInfluence;
     return parsed;
   } catch {
     return null;
@@ -550,6 +555,83 @@ function collectForbiddenIpTerms(input: PromptDirectorInput): string[] {
   return terms.filter((term) => text.toLowerCase().includes(term.toLowerCase()));
 }
 
+function validateSceneContent(prompt: string, input: PromptDirectorInput): string[] {
+  const errors: string[] = [];
+  const forbiddenMetaTerms = ["music", "comment", "bpm", "musician", "analysis", "prompt"];
+  const promptLower = prompt.toLowerCase();
+  const usedMetaTerms = forbiddenMetaTerms.filter((term) =>
+    new RegExp(`\\b${term}\\b`, "i").test(promptLower)
+  );
+  if (usedMetaTerms.length > 0) {
+    errors.push(`finalPrompt contains forbidden meta terms: ${usedMetaTerms.join(", ")}`);
+  }
+
+  const forbiddenIpTerms = collectForbiddenIpTerms(input).filter((term) =>
+    promptLower.includes(term.toLowerCase())
+  );
+  if (forbiddenIpTerms.length > 0) {
+    errors.push(`finalPrompt contains forbidden IP terms: ${forbiddenIpTerms.join(", ")}`);
+  }
+
+  const forbiddenTextTerms = [
+    "text",
+    "letter",
+    "caption",
+    "handwriting",
+    "sign",
+    "subtitle",
+    "logo",
+    "watermark",
+  ];
+  const humanVisualTerms = [
+    "person",
+    "people",
+    "human",
+    "face",
+    "portrait",
+    "silhouette",
+    "crowd",
+    "character",
+    "woman",
+    "man",
+    "girl",
+    "boy",
+    "child",
+    "children",
+    "dancer",
+    "couple",
+    "traveler",
+    "knight",
+    "soldier",
+    "warrior",
+  ];
+  const usedTextTerms = forbiddenTextTerms.filter((term) =>
+    new RegExp(`\\b${term}\\b`, "i").test(promptLower)
+  );
+  if (usedTextTerms.length > 0) {
+    errors.push(`finalPrompt contains forbidden visible-text terms: ${usedTextTerms.join(", ")}`);
+  }
+  const usedHumanTerms = humanVisualTerms.filter((term) =>
+    new RegExp(`\\b${term}\\b`, "i").test(promptLower)
+  );
+  if (/\b(?:lone|distant|small|standing|seated|human|female|male|obscured) figure\b/i.test(promptLower)) {
+    usedHumanTerms.push("human figure");
+  }
+  if (input.humanPresence.mode === "none" && usedHumanTerms.length > 0) {
+    errors.push(`finalPrompt introduces unauthorized human presence: ${usedHumanTerms.join(", ")}`);
+  }
+  if (input.humanPresence.mode !== "none" && usedHumanTerms.length === 0) {
+    errors.push(`finalPrompt omits user-authorized ${input.humanPresence.mode} human presence`);
+  }
+  if (
+    input.humanPresence.mode === "implied" &&
+    /\b(?:close[- ]up|frontal portrait|detailed face|detailed hands)\b/i.test(promptLower)
+  ) {
+    errors.push("finalPrompt makes implied human presence too detailed");
+  }
+  return errors;
+}
+
 function validatePromptDirectorBrief(
   brief: PromptDirectorBrief | null,
   input: PromptDirectorInput,
@@ -566,12 +648,6 @@ function validatePromptDirectorBrief(
     };
   }
 
-  if (input.likedComments?.length && !validateCommentInfluence(
-    input.likedComments, brief.commentInfluence, typeof brief.finalPrompt === "string" ? cleanImagePrompt(brief.finalPrompt) : ""
-  )) {
-    errors.push("commentInfluence must map each liked message once to null or an exact drawable clause in finalPrompt");
-  }
-
   if (!hasText(brief.finalPrompt)) {
     errors.push("Missing finalPrompt");
   } else {
@@ -583,78 +659,7 @@ function validatePromptDirectorBrief(
       errors.push(`finalPrompt is too long: ${wordCount} words`);
     }
 
-    const forbiddenMetaTerms = ["music", "comment", "bpm", "musician", "analysis", "prompt"];
-    const promptLower = brief.finalPrompt.toLowerCase();
-    const usedMetaTerms = forbiddenMetaTerms.filter((term) =>
-      new RegExp(`\\b${term}\\b`, "i").test(promptLower)
-    );
-    if (usedMetaTerms.length > 0) {
-      errors.push(`finalPrompt contains forbidden meta terms: ${usedMetaTerms.join(", ")}`);
-    }
-
-    const forbiddenIpTerms = collectForbiddenIpTerms(input).filter((term) =>
-      promptLower.includes(term.toLowerCase())
-    );
-    if (forbiddenIpTerms.length > 0) {
-      errors.push(`finalPrompt contains forbidden IP terms: ${forbiddenIpTerms.join(", ")}`);
-    }
-
-    const forbiddenTextTerms = [
-      "text",
-      "letter",
-      "caption",
-      "handwriting",
-      "sign",
-      "subtitle",
-      "logo",
-      "watermark",
-    ];
-    const humanVisualTerms = [
-      "person",
-      "people",
-      "human",
-      "face",
-      "portrait",
-      "silhouette",
-      "crowd",
-      "character",
-      "woman",
-      "man",
-      "girl",
-      "boy",
-      "child",
-      "children",
-      "dancer",
-      "couple",
-      "traveler",
-      "knight",
-      "soldier",
-      "warrior",
-    ];
-    const usedTextTerms = forbiddenTextTerms.filter((term) =>
-      new RegExp(`\\b${term}\\b`, "i").test(promptLower)
-    );
-    if (usedTextTerms.length > 0) {
-      errors.push(`finalPrompt contains forbidden visible-text terms: ${usedTextTerms.join(", ")}`);
-    }
-    const usedHumanTerms = humanVisualTerms.filter((term) =>
-      new RegExp(`\\b${term}\\b`, "i").test(promptLower)
-    );
-    if (/\b(?:lone|distant|small|standing|seated|human|female|male|obscured) figure\b/i.test(promptLower)) {
-      usedHumanTerms.push("human figure");
-    }
-    if (input.humanPresence.mode === "none" && usedHumanTerms.length > 0) {
-      errors.push(`finalPrompt introduces unauthorized human presence: ${usedHumanTerms.join(", ")}`);
-    }
-    if (input.humanPresence.mode !== "none" && usedHumanTerms.length === 0) {
-      errors.push(`finalPrompt omits user-authorized ${input.humanPresence.mode} human presence`);
-    }
-    if (
-      input.humanPresence.mode === "implied" &&
-      /\b(?:close[- ]up|frontal portrait|detailed face|detailed hands)\b/i.test(promptLower)
-    ) {
-      errors.push("finalPrompt makes implied human presence too detailed");
-    }
+    errors.push(...validateSceneContent(brief.finalPrompt, input));
   }
 
   if (!hasText(brief.negativePrompt)) {
@@ -1608,12 +1613,11 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: "Comments required" }, { status: 400 });
     }
 
-    let musicStyleMatch: ReturnType<typeof selectMusicOnlyStyleDecision> | null = null;
-    if (musicProfile) {
-      musicStyleMatch = selectMusicOnlyStyleDecision({
-        musicProfile,
-        musicAnalysis,
-      });
+    let musicStyleMatch = musicProfile?.interpretation;
+    if (musicProfile && !isMusicOnlyStyleDecision(lockedStyleDecision)) {
+      if (!musicStyleMatch || !isMusicOnlyStyleDecision(musicStyleMatch.decision)) {
+        musicStyleMatch = await curateMusic(musicProfile);
+      }
       if (trialId && !skipPersistence && !isMusicOnlyStyleDecision(lockedStyleDecision)) {
         lockedStyleDecision = await setStudyTrialMusicOnlyStyleDecision(
           trialId,
@@ -1673,7 +1677,7 @@ export async function POST(request: NextRequest) {
     if (!cleanedPrompt) {
       promptSource = "deterministic-fallback";
     }
-    const directorImagePrompt =
+    const baseImagePrompt =
       cleanedPrompt ||
       buildFallbackImagePrompt(
         normalizedComments,
@@ -1683,6 +1687,23 @@ export async function POST(request: NextRequest) {
         promptDirectorInput,
         resolvedStyleDecision
       );
+    const liked = promptDirectorInput.likedComments ?? [];
+    const { prompt: directorImagePrompt, contributions } = promptBrief && cleanedPrompt
+      ? composeCommentInfluence(cleanedPrompt, liked, promptBrief.commentInfluence, finalPrompt => [
+          ...validateSceneContent(finalPrompt, promptDirectorInput),
+          ...validateStyleExecution({
+            decision: promptBrief.styleDecision,
+            finalPrompt,
+            negativePrompt: promptBrief.negativePrompt,
+            lockedDecision: promptDirectorInput.lockedStyleDecision,
+          }),
+        ])
+      : {
+          prompt: baseImagePrompt,
+          contributions: liked.map(({ messageId }) => ({
+            messageId, detail: null, status: "base-fallback" as const,
+          })),
+        };
     const preparedImagePrompt = appendLandscapeFormatConstraint(
       appendCoCreationConstraints(
         appendVisualPresetPrompt(directorImagePrompt, presets || {}),
@@ -1709,14 +1730,10 @@ export async function POST(request: NextRequest) {
       resolvedStyleDecision
     );
     const imagePrompt = imageAttempt.finalPrompt;
-    const commentInfluence = commentFeedback?.liked.map(({ messageId }) => {
-      const detail = promptBrief?.commentInfluence?.find((item) => item.messageId === messageId)?.detail;
-      return {
-        messageId,
-        detail: detail && imagePrompt.includes(detail) ? detail : null,
-        speakerId: conversationState?.messages.find((message) => message.id === messageId)?.speakerId,
-      };
-    }) || [];
+    const commentInfluence = contributions.map(item => ({
+      ...deliveredContribution(item, imagePrompt),
+      speakerId: conversationState?.messages.find(message => message.id === item.messageId)?.speakerId,
+    }));
     const imageResult = imageAttempt.result;
     timings.imageGenerationAttempts = imageAttempt.attempts;
     timings.imageGenerationMs = Date.now() - imageStartedAt;
@@ -1746,7 +1763,7 @@ export async function POST(request: NextRequest) {
         styleSelection: musicStyleMatch
           ? {
               selectorVersion: musicStyleMatch.selectorVersion,
-              scoreBreakdown: musicStyleMatch.scoreBreakdown,
+              curation: musicStyleMatch,
             }
           : null,
       },
@@ -1759,6 +1776,7 @@ export async function POST(request: NextRequest) {
           repair: repairDirectorStep,
           final: finalDirectorStep,
         },
+        baseImagePrompt,
         directorImagePrompt,
         styleDecision: resolvedStyleDecision,
         visualPresetPrompt: promptDirectorInput.visualPreset,

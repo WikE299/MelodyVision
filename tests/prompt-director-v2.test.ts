@@ -6,6 +6,7 @@ import type { MusicProfile } from "../lib/contracts/index.ts";
 import {
   createConversationState,
   recordMusicianMessage,
+  applyHostInvitation,
   recordUserMessage,
   scheduleMusicianTurn,
 } from "../lib/conversation/index.ts";
@@ -22,7 +23,7 @@ import {
 import {
   isMusicOnlyStyleDecision,
   MUSIC_ONLY_STYLE_ADAPTATION,
-  selectMusicOnlyStyleDecision,
+  curateMusic,
 } from "../lib/prompts/style-matcher.ts";
 
 function runtime() {
@@ -65,7 +66,8 @@ test("Version 2 prompt input preserves VisualBrief fields and exact source refer
     speakerId: "boya",
     content: "声音贴着地面延伸，边缘有细微颤动。",
   }, clock);
-  state = recordUserMessage(state, "我看见一条深蓝色的河，水面必须有一道金光。", clock);
+  state = applyHostInvitation(state, "你怎么看？", {action:"ask_user",decisionSummary:"听取意见",unresolvedIntentIds:[]}, clock);
+  state = recordUserMessage(state, "我看见一条深蓝色的河，水面必须有一道金光。黑暗中仍被托住的希望，不要人物。", clock);
   const musicianMessage = state.messages.find((message) => message.role === "musician")!;
   const userMessage = state.messages.find((message) => message.role === "user")!;
   const scribe = await runVisualScribeAgent(
@@ -73,6 +75,7 @@ test("Version 2 prompt input preserves VisualBrief fields and exact source refer
     async () => ({
       model: "test-model",
       content: JSON.stringify({
+        evidence: [{sourceId:userMessage.id,quote:userMessage.content,kind:"feeling",fields:["subject","space","palette","lighting","personalMeaning","mustInclude","mustAvoid"]}],
         fields: {
           subject: { value: "一条深蓝色的河", status: "confirmed", sourceIds: [userMessage.id] },
           space: { value: "开阔的夜间河面", status: "confirmed", sourceIds: [userMessage.id] },
@@ -123,9 +126,9 @@ test("Version 2 prompt input preserves VisualBrief fields and exact source refer
   assert.match(instruction, /深蓝色的河/);
 });
 
-test("direct baseline prompt input contains music evidence and no co-creation data", () => {
+test("direct baseline prompt input contains music evidence and no co-creation data", async () => {
   const musicProfile = createMusicProfile("music-baseline-v2");
-  const lockedStyleDecision = selectMusicOnlyStyleDecision({ musicProfile }).decision;
+  const lockedStyleDecision = (await curateMusic(musicProfile, curatorFixture)).decision;
   const input = buildPromptDirectorInput(
     characters,
     [],
@@ -161,63 +164,28 @@ test("direct baseline prompt input contains music evidence and no co-creation da
   assert.doesNotMatch(instruction, /Treat these co-created fields as authoritative/);
 });
 
-test("music-only style selection cannot carry user scenes into a paired baseline", () => {
-  const musicProfile = createMusicProfile("music-style-isolation");
-  const first = selectMusicOnlyStyleDecision({
-    musicProfile,
-    musicAnalysis: { description: "USER_SENTINEL_ICEBERG beneath a black ocean" },
+test("music-only curator cannot see filenames, hashes or user inputs", async () => {
+  const profile = createMusicProfile("music-style-isolation");
+  profile.audio.name = "USER_SENTINEL_ICEBERG";
+  const match = await curateMusic(profile, async request => {
+    assert.doesNotMatch(request.userMessage, /USER_SENTINEL_ICEBERG/);
+    return curatorFixture();
   });
-  const second = selectMusicOnlyStyleDecision({ musicProfile });
-
-  assert.equal(first.decision.primaryStyleId, second.decision.primaryStyleId);
-  assert.equal(first.decision.adaptation, MUSIC_ONLY_STYLE_ADAPTATION);
-  assert.equal(first.decision.secondaryTechnique, "");
-  assert.equal(isMusicOnlyStyleDecision(first.decision), true);
-  assert.ok(first.decision.evidence.every((item) => item.startsWith("music:")));
-  assert.doesNotMatch(JSON.stringify(first.decision), /USER_SENTINEL_ICEBERG|black ocean/i);
+  assert.equal(match.degraded, false);
+  assert.equal(match.decision.adaptation, MUSIC_ONLY_STYLE_ADAPTATION);
+  assert.ok(isMusicOnlyStyleDecision(match.decision));
 });
 
-test("music-only style selection remains diverse across strong music metadata cues", () => {
-  const cases = [
-    { id: "electronic", tags: ["electronic", "synth", "pulse"], expected: "pixel_8bit" },
-    { id: "traditional", tags: ["古琴", "中国传统", "留白"], expected: "ink_animation" },
-    { id: "cinematic", tags: ["cinematic", "filmscore", "soundtrack"], expected: "live_action_cinema" },
-    { id: "ambient", tags: ["ambient", "peaceful", "warm"], expected: "luminous_cinematic_anime" },
-    { id: "playful", tags: ["playful", "cheerful", "pop"], expected: "chibi_3d" },
-  ];
-  const selected = cases.map(({ id, tags, expected }) => {
-    const profile = createMusicProfile(`music-style-${id}`);
-    profile.audio.contentHash = `hash-${id}`;
-    const decision = selectMusicOnlyStyleDecision({
-      musicProfile: profile,
-      musicAnalysis: { sourceMetadata: { title: id, tags } },
-    }).decision;
-    assert.equal(decision.primaryStyleId, expected);
-    return decision.primaryStyleId;
-  });
+async function curatorFixture() {
+  return { model:"mock",content:JSON.stringify({ id:"custom",confidence:0.7, summary:"音色柔和",rationale:"弱节拍与柔和音色", evidenceKeys:["timbre"],
+    label:"纸本水彩",productionPrompt:"Soft pigment on paper with fine grain, translucent layered strokes, subtle spatial depth and indirect light across a quiet composition.",
+    executionKeywords:["fine grain","layered strokes","indirect light"] }) };
+}
 
-  assert.equal(new Set(selected).size, cases.length);
-});
-
-test("an energetic dark ambient track does not default to oil or a soft puppet medium", () => {
-  const profile = createMusicProfile("music-style-energetic-ambient");
-  profile.audio.contentHash = "019a54f65d08f2bcb954b252ba189e206a02c9069bd6f18235e5862abe7220c3";
-  profile.rhythm.bpm.value = 123.05;
-  profile.rhythm.beatStrength.value = 0.997;
-  profile.dynamics.averageEnergy.value = 0.627;
-  profile.dynamics.dynamicComplexity.value = 0.185;
-  profile.timbre.brightness.value = 0.14;
-  profile.timbre.warmth.value = 0.75;
-  profile.timbre.roughness.value = 0.434;
-
-  const match = selectMusicOnlyStyleDecision({
-    musicProfile: profile,
-    musicAnalysis: { sourceMetadata: { tags: ["ambient"] } },
-  });
-
-  assert.equal(match.decision.primaryStyleId, "dramatic_graphic_manga");
-  assert.notEqual(match.decision.primaryStyleId, "expressive_oil");
-  assert.notEqual(match.decision.primaryStyleId, "felt_puppet");
+test("curator records degradation on unavailable service rather than scoring keywords", async () => {
+  const match = await curateMusic(createMusicProfile("missing"), async () => { throw Error("offline"); });
+  assert.equal(match.degraded,true);
+  assert.equal(match.decision.confidence,0);
 });
 
 test("provider prompt sanitizer translates known IP references into generic visual traits", () => {

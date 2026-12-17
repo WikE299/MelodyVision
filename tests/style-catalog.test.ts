@@ -88,8 +88,9 @@ test("the server restores the trial style before validating a director draft", (
   assert.notEqual(normalized.styleDecision, modelStyle);
 });
 
-test("deterministic fallback reacts to music evidence instead of one default style", () => {
-  assert.equal(selectFallbackStyleDecision({ timbre: "warm and gentle" }).primaryStyleId, "felt_puppet");
-  assert.equal(selectFallbackStyleDecision({ motion: "explosive conflict" }).primaryStyleId, "dramatic_graphic_manga");
-  assert.equal(selectFallbackStyleDecision({ texture: "electronic pulse" }).primaryStyleId, "pixel_8bit");
+test("outage fallback is marked as unscored and independent of text", () => {
+  const fallback = selectFallbackStyleDecision({timbre:"warm and gentle"});
+  assert.equal(fallback.confidence,0);
+  assert.deepEqual(selectFallbackStyleDecision({motion:"explosive conflict"}),fallback);
+  assert.equal(fallback.source,"custom");
 });

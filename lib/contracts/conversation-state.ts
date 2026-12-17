@@ -71,7 +71,17 @@ export interface MusicianConversationMemory {
   lastMessageId?: string;
 }
 
+export interface HostDecision {
+  action: "invite_musicians" | "ask_user" | "offer_generation";
+  decisionSummary: string;
+  unresolvedIntentIds: string[];
+  model?: string;
+  attempts?: number;
+  profileVersion?: string;
+}
+
 export interface FacilitatorState {
+  decisions?: (HostDecision & { round: number; briefVersion?: number })[];
   lastSubtitleMessageId?: string;
   pendingQuestion?: string;
   askedQuestions: string[];

@@ -49,7 +49,19 @@ export interface VisualBriefReadiness {
   reasons: string[];
 }
 
+export interface IntentEvidence {
+  sourceId: string;
+  quote: string;
+  kind: "description" | "feeling" | "question" | "rejection" | "revision" | "open" | "adoption";
+  fields: VisualBriefFieldKey[];
+}
+export interface CreativeIntent {
+  evidence: IntentEvidence[];
+  unclassified?: {sourceId: string; quote: string}[];
+  unresolvedQuestionIds: string[];
+}
 export interface VisualBrief {
+  intent?: CreativeIntent;
   schemaVersion: Version2SchemaVersion;
   id: string;
   conversationId: string;

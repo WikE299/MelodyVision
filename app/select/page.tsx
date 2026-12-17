@@ -23,7 +23,8 @@ const COPY = {
   zh: {
     commentFailed: "聆听室初始化失败，请稍后重试",
     title: "选择你的聆听导览者",
-    subtitle: "选择 1-4 位",
+    subtitle: "选择 1–4 位音乐家，再次点击可取消",
+    limit: "已选满 4 位，请先取消一位再更换。",
     selected: "已选择",
     clear: "清空选择",
     defaultCombo: "推荐组合",
@@ -37,7 +38,8 @@ const COPY = {
   en: {
     commentFailed: "Failed to initialize the listening room. Please try again later.",
     title: "Choose Your Listening Guides",
-    subtitle: "Select 1-4 musicians",
+    subtitle: "Choose 1–4 musicians. Select again to remove.",
+    limit: "Four selected. Remove one to choose another.",
     selected: "Selected",
     clear: "Clear",
     defaultCombo: "Preset",
@@ -130,7 +132,7 @@ function CharacterFigure({
         />
       </div>
       <div
-        className={`absolute bottom-[-83px] flex h-[clamp(198px,25vh,238px)] w-full flex-col items-center rounded-[clamp(16px,1.45vw,24px)] border px-2 pt-[clamp(52px,7.4vh,76px)] text-center transition duration-300 ${
+        className={`absolute bottom-0 flex h-[clamp(115px,15vh,155px)] w-full flex-col items-center rounded-[clamp(16px,1.45vw,24px)] border px-2 pt-[clamp(32px,5vh,60px)] text-center transition duration-300 ${
           selected
             ? "border-[#ffd178]/70 bg-[#815b3f]/42 shadow-[0_0_40px_rgba(255,190,92,0.33)]"
             : "border-[#a37b58]/28 bg-[#5a463f]/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] group-hover:border-[#d59a5f]/48 group-hover:bg-[#694d3d]/38"
@@ -172,22 +174,29 @@ export default function SelectPage() {
 
   const toggleCharacter = (id: string) => {
     if (generating) return;
+    if (!selected.includes(id) && selected.length >= MAX_SELECTION) {
+      setError(copy.limit);
+      return;
+    }
+    setError("");
     setSelected((prev) => {
       if (prev.includes(id)) {
         return prev.filter((characterId) => characterId !== id);
       }
-      if (prev.length >= MAX_SELECTION) return prev;
+
       return [...prev, id];
     });
   };
 
   const applyDefaultCombo = () => {
     if (generating) return;
+    setError("");
     setSelected(DEFAULT_COMBO);
   };
 
   const clearSelection = () => {
     if (generating) return;
+    setError("");
     setSelected([]);
   };
 
@@ -258,7 +267,7 @@ export default function SelectPage() {
           studyStage={formalStudyPeriod === 2 ? "experience_2" : formalStudyPeriod === 1 ? "experience_1" : undefined}
         />
 
-        <section className="relative mt-3 flex flex-1 flex-col overflow-clip rounded-[22px] border border-[#9f6f45]/55 bg-[#251f2b]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] 2xl:mt-5 2xl:rounded-[26px]">
+        <section className="mv-gallery relative mt-3 flex flex-1 flex-col overflow-clip rounded-[22px] border border-[#9f6f45]/55 bg-[#251f2b]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] 2xl:mt-5 2xl:rounded-[26px]">
           <div className="absolute inset-0">
             <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(19,17,28,0.06),rgba(20,17,25,0.32))]" />
             <div className="absolute left-[3%] right-[3%] top-[29%] flex h-12 items-end justify-center gap-1 opacity-52">
@@ -304,7 +313,7 @@ export default function SelectPage() {
               )}
             </div>
 
-            <div className="relative -mt-2 flex min-h-0 flex-1 translate-y-[-90px] snap-x items-end justify-start overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:justify-center 2xl:translate-y-[-98px]">
+            <div className="relative flex min-h-0 flex-1 snap-x items-center justify-start overflow-x-auto [scrollbar-color:#ae845b_transparent] [scrollbar-width:thin] lg:justify-center">
               <div className="flex w-max min-w-max items-end justify-start gap-1 px-3 lg:w-full lg:min-w-0 lg:max-w-[min(1450px,calc(100vw-72px))] lg:justify-between lg:gap-0.5 lg:px-0 2xl:gap-1">
                 {guides.map((character) => (
                   <CharacterFigure
@@ -321,10 +330,10 @@ export default function SelectPage() {
           </div>
 
           <div className="relative z-20 flex items-center justify-center px-3 pb-3 lg:px-4 2xl:px-8 2xl:pb-5">
-            <div className="grid w-full grid-cols-[minmax(0,1fr)_130px] items-center gap-2 rounded-[22px] border border-[#d7b18a]/42 bg-[#d7c0aa]/72 px-3 py-2.5 text-[#302536] shadow-[0_18px_55px_rgba(0,0,0,0.26)] backdrop-blur lg:max-w-[min(1370px,calc(100vw-128px))] lg:grid-cols-[minmax(0,1.45fr)_minmax(120px,0.55fr)_minmax(160px,0.65fr)] lg:px-5 lg:py-3 xl:grid-cols-[minmax(520px,1.25fr)_minmax(170px,0.75fr)_minmax(220px,280px)] xl:gap-3 2xl:grid-cols-[1.15fr_1.18fr_320px] 2xl:gap-6 2xl:rounded-[28px] 2xl:px-8 2xl:py-4">
+            <div className="mv-selection grid w-full grid-cols-[minmax(0,1fr)_130px] items-center gap-2 rounded-[22px] border border-[#d7b18a]/42 bg-[#d7c0aa]/72 px-3 py-2.5 text-[#302536] shadow-[0_18px_55px_rgba(0,0,0,0.26)] backdrop-blur lg:max-w-[min(1370px,calc(100vw-128px))] lg:grid-cols-[minmax(0,1.45fr)_minmax(120px,0.55fr)_minmax(160px,0.65fr)] lg:px-5 lg:py-3 xl:grid-cols-[minmax(520px,1.25fr)_minmax(170px,0.75fr)_minmax(220px,280px)] xl:gap-3 2xl:grid-cols-[1.15fr_1.18fr_320px] 2xl:gap-6 2xl:rounded-[28px] 2xl:px-8 2xl:py-4">
               <div className="flex min-w-0 items-center gap-1.5 lg:gap-3 2xl:gap-6">
                 <div>
-                  <p className="whitespace-nowrap text-base font-semibold lg:text-xl 2xl:text-2xl">{copy.selected} {selected.length} / {MAX_SELECTION}</p>
+                  <p role="status" className="whitespace-nowrap text-xs sm:text-base font-semibold lg:text-xl 2xl:text-2xl">{copy.selected} {selected.length} / {MAX_SELECTION}</p>
                 </div>
                 <button
                   type="button"
@@ -355,15 +364,16 @@ export default function SelectPage() {
                 </div>
               </div>
 
-              <div className="hidden min-h-[62px] items-center justify-center gap-3 lg:flex 2xl:min-h-[88px] 2xl:gap-4">
+              <div className="flex min-h-[62px] items-center justify-center gap-3 max-lg:col-span-2 max-lg:row-start-2 2xl:min-h-[88px] 2xl:gap-4">
                 {selectedCharacters.length === 0 ? (
-                  <p className="text-base text-[#6d6170]">{copy.empty}</p>
+                  <p className="text-sm text-[#392a36]">{copy.empty}</p>
                 ) : (
                   selectedCharacters.map((character) => (
                     <div key={character.id} className="relative flex w-20 flex-col items-center">
                       <button
                         type="button"
                         onClick={() => toggleCharacter(character.id)}
+                        aria-label={`${language === "zh" ? "移除" : "Remove "}${characterUi[language][character.id as keyof typeof characterUi.zh]?.name || character.name}`}
                         disabled={generating}
                         className="absolute -right-1 -top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-[#8b6c52] bg-[#f6e0c8] text-sm text-[#3a2b28] shadow"
                       >
@@ -397,7 +407,7 @@ export default function SelectPage() {
                       : "border-[#bba28b] bg-[#8c7d73]/42 text-[#756a68] cursor-not-allowed"
                   }`}
                 >
-                  <span>{generating ? copy.entering : copy.enter}</span>
+                  <span className="max-sm:text-xs">{generating ? copy.entering : copy.enter}</span>
                   <span className="text-2xl 2xl:text-3xl">→</span>
                 </button>
               </div>
@@ -405,7 +415,7 @@ export default function SelectPage() {
           </div>
 
           {(generating || error) && (
-            <div className="absolute bottom-28 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#f0bc72]/35 bg-[#1d1825]/88 px-5 py-3 text-sm text-[#ffe0b1] shadow-[0_14px_48px_rgba(0,0,0,0.35)] backdrop-blur">
+            <div role={error ? "alert" : "status"} className="absolute bottom-44 lg:bottom-32 left-1/2 z-30 w-max max-w-[92%] text-center -translate-x-1/2 rounded-full border border-[#f0bc72]/35 bg-[#1d1825]/88 px-5 py-3 text-sm text-[#ffe0b1] shadow-[0_14px_48px_rgba(0,0,0,0.35)] backdrop-blur">
               {generating ? copy.generating : error}
             </div>
           )}

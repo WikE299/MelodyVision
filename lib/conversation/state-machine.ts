@@ -1,5 +1,6 @@
 import {
   DEFAULT_CONVERSATION_TURN_POLICY,
+  type HostDecision,
   type ConversationMessage,
   type ConversationState,
   type ConversationTurnPolicy,
@@ -24,6 +25,7 @@ export interface CreateConversationStateInput {
 }
 
 export interface FacilitatedMusicianTurn {
+  decision?: HostDecision;
   speakerIds: string[];
   stageSubtitle: string;
   userInvitation: string;
@@ -172,6 +174,9 @@ export function scheduleMusicianTurn(
       ...state.facilitator,
       pendingQuestion: turn.userInvitation,
       speakerFocus: turn.speakerFocus,
+      decisions: turn.decision ? [...(state.facilitator.decisions || []), {
+        ...turn.decision, round: state.completedUserRounds, briefVersion: state.visualBriefRef?.version,
+      }] : state.facilitator.decisions,
     },
   };
 
@@ -395,57 +400,38 @@ export function recordMusicianMessage(
 
   if (!mustYield) return nextState;
 
-  const musicianCoverageComplete = allSelectedMusiciansContributed(nextState);
-  const conversationRoundComplete =
-    musicianCoverageComplete &&
-    nextState.completedUserRounds >= 2;
-  const invitation = conversationRoundComplete
-    ? nextState.facilitator.pendingQuestion || "可以检查共同画面并决定生成。"
-    : musicianCoverageComplete
-      ? nextState.facilitator.pendingQuestion || "你听见了什么，又看见了怎样的画面？"
-      : "还有音乐家尚未回应这幅画，请继续听完他们的声音。";
-
-  nextState = appendMessage(
-    {
-      ...nextState,
-      phase: conversationRoundComplete ? "ready" : "exploration",
-      status: conversationRoundComplete ? "ready-to-generate" : "awaiting-user",
-      turnOwner: "user",
-    },
-    {
-      role: "facilitator",
-      speakerId: "facilitator",
-      content: invitation,
-      presentation: "stage-subtitle",
-      sources: [],
-    },
-    runtime
-  );
-
-  return {
-    ...nextState,
-    facilitator: {
-      ...nextState.facilitator,
-      lastSubtitleMessageId: nextState.messages.at(-1)?.id,
-      pendingQuestion: undefined,
-      askedQuestions: nextState.facilitator.askedQuestions,
-    },
-  };
+  return { ...nextState, status: "updating-brief", turnOwner: "system" };
 }
 
 export function applyHostInvitation(
   state: ConversationState,
-  text: string
+  text: string,
+  decision: HostDecision,
+  runtime?: ConversationRuntime
 ): ConversationState {
-  if (state.condition !== "multi_agent" || state.turnOwner !== "user" || !["awaiting-user", "ready-to-generate"].includes(state.status)) {
-    throw new Error("Host invitation requires a completed musician round");
+  const ready = decision.action === "offer_generation";
+  if (state.condition !== "multi_agent" || state.turnOwner !== "system" ||
+      !(state.status === "updating-brief" || (state.status === "idle" && ready)) ||
+      !allSelectedMusiciansContributed(state) || !text.trim() ||
+      (!ready && (decision.action !== "ask_user" || state.completedUserRounds >= state.turnPolicy.maxUserRounds))) {
+    throw new Error("Invalid handoff from host to user");
   }
-  const last = state.messages.at(-1);
-  if (!last || last.role !== "facilitator") throw new Error("Host invitation has no subtitle to replace");
+  const next = appendMessage(state, {
+    role: "facilitator", speakerId: "facilitator", content: text,
+    presentation: "stage-subtitle", sources: [],
+  }, runtime);
   return {
-    ...state,
-    messages: [...state.messages.slice(0, -1), { ...last, content: text }],
-    facilitator: { ...state.facilitator, pendingQuestion: undefined },
+    ...next,
+    phase: ready ? "ready" : "exploration",
+    status: ready ? "ready-to-generate" : "awaiting-user",
+    turnOwner: "user",
+    facilitator: {
+      ...state.facilitator,
+      pendingQuestion: undefined,
+      lastSubtitleMessageId: next.messages.at(-1)?.id,
+      askedQuestions: ready ? state.facilitator.askedQuestions : [...state.facilitator.askedQuestions, text],
+      decisions: [...(state.facilitator.decisions || []), { ...decision, round: state.completedUserRounds, briefVersion: state.visualBriefRef?.version }],
+    },
   };
 }
 
@@ -622,12 +608,12 @@ export function requestGeneration(
     allSelectedMusiciansContributed(state);
   const multiAgentDecisionComplete =
     state.condition === "multi_agent" &&
-    state.completedUserRounds >= 2 &&
+    state.completedUserRounds >= 1 &&
     allSelectedMusiciansContributed(state) &&
     state.phase === "ready" &&
     state.status === "ready-to-generate" &&
-    (hasMusicianReplyAfterLatestUser(state) ||
-      (Boolean(state.finalAmendmentMessageId) && state.messages.at(-1)?.id === state.finalAmendmentMessageId));
+    state.facilitator.decisions?.at(-1)?.action === "offer_generation" &&
+    state.facilitator.decisions.at(-1)?.round === state.completedUserRounds;
   if (state.condition === "multi_agent" && !multiAgentDecisionComplete) {
     throw new Error("Multi-agent conversation requires musician responses to the latest user message before generation");
   }

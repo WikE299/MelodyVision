@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       selectedMusicianIds,
       condition,
       turnPolicy: {
-        maxUserRounds: 2,
+        maxUserRounds: condition === "multi_agent" ? 4 : 2,
         userMayInterrupt: condition !== "multi_agent",
         userMayGenerateEarly: condition === "multi_agent",
       },

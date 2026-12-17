@@ -10,6 +10,7 @@ import {
   recordFinalAmendment,
   recordUserMessage,
   scheduleMusicianTurn,
+  applyHostInvitation,
 } from "@/lib/conversation";
 import { insertConversationSnapshot, insertVisualBriefVersion } from "@/lib/db/research-data";
 import { formatMusicContext } from "@/lib/prompts/system";
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
         version: visualBriefResult.brief.version,
       },
     };
-    if (!skipPersistence) {
+    const saveBrief = async () => {
       await insertVisualBriefVersion({
         trialId: state.trialId,
         sessionId: state.sessionId,
@@ -62,9 +63,10 @@ export async function POST(request: NextRequest) {
           validationErrors: visualBriefResult.validationErrors,
         },
       });
-    }
+    };
     if (afterUser.status === "ready-to-generate") {
       if (!skipPersistence) {
+        await saveBrief();
         await insertConversationSnapshot(stateWithBrief, "user-message-ready");
       }
       return Response.json({
@@ -82,6 +84,7 @@ export async function POST(request: NextRequest) {
       );
       const facilitatorPlan = createReflectivePlan(nextState, visualBriefResult.brief);
       if (!skipPersistence) {
+        await saveBrief();
         await insertConversationSnapshot(nextState, "user-message-scheduled");
       }
       return Response.json({
@@ -97,8 +100,11 @@ export async function POST(request: NextRequest) {
       musicContext: formatMusicContext(body.musicAnalysis || {}),
       musicianIdentities: Object.fromEntries(state.selectedMusicianIds.map((id) => [id, getMusicianAgentProfile(id)?.identityContext || id])),
     }, "after_user");
-    const nextState = scheduleMusicianTurn(stateWithBrief, plan);
+    const nextState = plan.decision?.action === "offer_generation"
+      ? applyHostInvitation(stateWithBrief, plan.userInvitation, plan.decision)
+      : scheduleMusicianTurn(stateWithBrief, plan);
     if (!skipPersistence) {
+      await saveBrief();
       await insertConversationSnapshot(nextState, "user-message-scheduled");
     }
     return Response.json({

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getCharactersByIds, Character } from "@/lib/characters";
+import FlowDialog from "@/components/FlowDialog";
 import FlowHeader from "@/components/FlowHeader";
 import { characterUi, type Language, useHydrated, useLanguage } from "@/lib/i18n";
 import { getExperimentSessionId } from "@/lib/experiment-session";
@@ -927,14 +928,7 @@ export default function ListenPage() {
   const activeStreamSpeakerRef = useRef("");
   const allCommentsRef = useRef(initialState.comments);
 
-  useEffect(() => {
-    if (!expandedCommentId) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExpandedCommentId("");
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [expandedCommentId]);
+
   const conversationStateRef = useRef(initialState.conversationState);
   const userSubmissionInFlightRef = useRef(false);
   const visualBriefRefRef = useRef(initialState.conversationState?.visualBriefRef || null);
@@ -1098,7 +1092,7 @@ export default function ListenPage() {
       conversationId: state.id,
       speakerId,
       role: state.condition === "single_agent" ? "guide" : "musician",
-      round: state.completedUserRounds + 1,
+      round: state.completedUserRounds,
     });
 
     try {
@@ -1148,7 +1142,7 @@ export default function ListenPage() {
             conversationId: event.state.id,
             speakerId,
             role: event.state.condition === "single_agent" ? "guide" : "musician",
-            round: event.state.completedUserRounds + 1,
+            round: event.state.completedUserRounds,
             characterCount: event.comment.length,
           });
         } else if (event.type === "error") {
@@ -1697,7 +1691,12 @@ export default function ListenPage() {
     : compactConversationStage
       ? compactStageSlotsByCount
       : stageSlotsByCount;
-  const stageSlots = activeStageSlots[Math.min(selectedChars.length, 4)] || activeStageSlots[4];
+  const stageSlots = (activeStageSlots[Math.min(selectedChars.length, 4)] || activeStageSlots[4])
+    .map((slot, index) => {
+      const side = index === 0 || index === selectedChars.length - 1;
+      const row = !side ? "mv-back" : "mv-front";
+      return `${slot} ${row} ${index < selectedChars.length / 2 ? "mv-left" : "mv-right"}`;
+    });
   const conversationReady = Boolean(
     conversationState?.status === "ready-to-generate" ||
     conversationState?.phase === "ready"
@@ -1767,11 +1766,11 @@ export default function ListenPage() {
     : reflectiveAwaitingComments
       ? copy.hostListening
     : generationReady
-      ? copy.hostReady
+      ? (latestMessage?.role === "facilitator" ? latestMessage.content : copy.hostReady)
     : musicianTurnActive
       ? copy.hostListening
       : hasUserContribution
-        ? facilitatorPlan?.userInvitation || copy.hostWriting
+        ? (latestMessage?.role === "facilitator" ? latestMessage.content : facilitatorPlan?.userInvitation) || copy.hostWriting
         : copy.hostOpening;
   const interactionStageLabel = reflectiveSupplementAvailable
     ? copy.stageFinalChoice
@@ -1929,7 +1928,7 @@ export default function ListenPage() {
                 >
                   {isPlaying ? "Ⅱ" : "▶"}
                 </button>
-                <div className="relative flex min-w-0 flex-1 items-center">
+                <div className="relative flex min-w-0 flex-1 items-center focus-within:ring-2 focus-within:ring-[#ffd083]">
                   <div className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center gap-[3px]">
                     {Array.from({ length: 34 }).map((_, index) => (
                       <span
@@ -1959,10 +1958,10 @@ export default function ListenPage() {
               </div>
             )}
 
-            <div className="absolute inset-x-0 bottom-0 top-[74px]">
+            <div className="mv-stage absolute inset-x-0 bottom-0 top-[74px]" data-reflective={isReflective}>
               {isReflective && revealed.size > 0 && (
                 <div
-                  className={`pointer-events-none absolute inset-x-4 top-0 z-[86] grid gap-2.5 ${
+                  className={`mv-comments pointer-events-none absolute inset-x-4 top-0 z-[86] grid gap-2.5 ${
                     selectedChars.length === 1
                       ? "grid-cols-1"
                       : selectedChars.length === 2
@@ -2034,7 +2033,7 @@ export default function ListenPage() {
                 />
               ))}
 
-              <div className={`absolute left-1/2 z-30 h-[clamp(238px,19vw,300px)] w-[clamp(238px,19vw,300px)] origin-bottom -translate-x-1/2 transition duration-500 ${
+              <div className={`mv-crystal absolute left-1/2 z-30 h-[clamp(238px,19vw,300px)] w-[clamp(238px,19vw,300px)] origin-bottom -translate-x-1/2 transition duration-500 ${
                 isReflective
                   ? "bottom-[176px]"
                   : compactConversationStage
@@ -2078,7 +2077,7 @@ export default function ListenPage() {
                 </button>
               </div>
               {!isPlaying && !hasUserContribution && (
-                <p className={`pointer-events-none absolute left-1/2 z-20 w-[min(280px,64%)] -translate-x-1/2 text-center text-xs font-medium tracking-[0.06em] text-[#f0cf9f]/86 ${isReflective ? "bottom-[156px]" : "bottom-[42px]"}`}>
+                <p className={`pointer-events-none absolute left-1/2 z-20 w-[min(280px,64%)] -translate-x-1/2 text-center text-xs font-medium tracking-[0.06em] text-[#f0cf9f]/86 ${isReflective ? "bottom-[156px]" : "bottom-4 sm:bottom-[42px]"}`}>
                   {copy.startMusic}
                 </p>
               )}
@@ -2086,7 +2085,7 @@ export default function ListenPage() {
 
             {isReflective && (
               <div
-                className={`left-1/2 z-[92] w-[min(720px,78vw)] border bg-[#211c26]/94 px-5 py-3 backdrop-blur ${
+                className={`left-1/2 z-[92] w-[min(720px,94%)] border bg-[#211c26]/94 px-5 py-3 backdrop-blur ${
                   openingUserTurn
                     ? "border-[#e9b872]/76 shadow-[0_18px_68px_rgba(0,0,0,0.5),0_0_36px_rgba(235,176,98,0.16)]"
                     : "border-[#b9895d]/52 shadow-[0_18px_58px_rgba(0,0,0,0.38)]"
@@ -2213,7 +2212,7 @@ export default function ListenPage() {
           <aside
             aria-hidden={!chatOpen}
             inert={!chatOpen}
-            className={`absolute left-1/2 z-[90] min-h-0 overflow-hidden border border-[#9f6f45]/48 bg-[#1d1923]/94 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur transition-[opacity,transform] duration-500 ${
+            className={`mv-chat absolute left-1/2 z-[90] min-h-0 overflow-hidden border border-[#9f6f45]/48 bg-[#1d1923]/94 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur transition-[opacity,transform] duration-500 ${
               hasUserContribution
                 ? "top-4 h-[min(300px,42vh)] w-[min(780px,76vw)]"
                 : "top-4 h-auto w-[min(640px,78vw)]"
@@ -2309,7 +2308,7 @@ export default function ListenPage() {
 
             <div className={`flex min-h-0 shrink-0 flex-col overflow-hidden bg-[#211c26]/96 px-4 py-3 ${
               hasUserContribution
-                ? "w-[min(330px,42%)] border-l border-[#9f6f45]/32"
+                ? "mv-compose w-[min(330px,42%)] border-l border-[#9f6f45]/32"
                 : "border-t border-[#9f6f45]/32"
             }`}>
               {!openingUserTurn && <div className="shrink-0 border-l-2 border-[#dca45f]/58 pl-3">
@@ -2458,15 +2457,7 @@ export default function ListenPage() {
           )}
 
           {expandedCommentId && allComments[expandedCommentId] && (
-            <div
-              className="absolute inset-0 z-[115] flex items-center justify-center bg-[#15111c]/58 px-8 backdrop-blur-[2px]"
-              role="dialog"
-              aria-modal="true"
-              aria-label={copy.expandComment}
-              onMouseDown={(event) => {
-                if (event.currentTarget === event.target) setExpandedCommentId("");
-              }}
-            >
+            <FlowDialog label={copy.expandComment} onDismiss={() => setExpandedCommentId("")}>
               <article className="relative w-full max-w-2xl border border-[#f2bd7d]/72 bg-[#ffe0bd] p-6 text-[#322534] shadow-[0_28px_90px_rgba(0,0,0,0.55)]">
                 <button
                   type="button"
@@ -2483,11 +2474,11 @@ export default function ListenPage() {
                   {allComments[expandedCommentId]}
                 </p>
               </article>
-            </div>
+            </FlowDialog>
           )}
 
           {generating && (
-            <div className="absolute inset-0 z-[120] flex items-center justify-center bg-[#15111c]/90 backdrop-blur-sm">
+            <div role="status" className="absolute inset-0 z-[120] flex items-center justify-center bg-[#15111c]/90 backdrop-blur-sm">
               <div className="w-[min(520px,72vw)] text-center">
                 <div className="mx-auto h-16 w-16 animate-spin rounded-full border border-[#a97950]/42 border-t-[#ffd083]" />
                 <p className="mt-7 font-serif text-[clamp(20px,2vw,30px)] font-semibold text-[#ffe3bd]">{copy.generating}</p>

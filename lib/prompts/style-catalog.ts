@@ -160,27 +160,13 @@ export function createCatalogStyleDecision(card: StyleCard, evidence: string[] =
 }
 
 export function selectFallbackStyleDecision(source: unknown): StyleDecision {
-  const text = JSON.stringify(source || {}).toLowerCase();
-  const rules: Array<{ id: string; terms: string[] }> = [
-    { id: "pixel_8bit", terms: ["electronic", "chiptune", "pulse", "dense", "跳跃", "电子", "脉冲"] },
-    { id: "luminous_cinematic_anime", terms: ["lyrical", "bright", "weather", "open", "抒情", "明亮", "天气", "开阔"] },
-    { id: "dramatic_graphic_manga", terms: ["explosive", "forceful", "tense", "burst", "爆发", "激烈", "冲突", "强烈"] },
-    { id: "clay_stop_motion", terms: ["percussive", "quirky", "granular", "断奏", "颗粒", "顿挫"] },
-    { id: "crayon_drawing", terms: ["naive", "childlike", "spontaneous", "天真", "自由", "童趣"] },
-    { id: "felt_puppet", terms: ["soft", "warm", "gentle", "intimate", "柔软", "温暖", "亲密"] },
-    { id: "chibi_3d", terms: ["playful", "cheerful", "bouncy", "欢快", "活泼", "轻快"] },
-    { id: "ink_animation", terms: ["sparse", "flowing", "breath", "traditional", "稀疏", "流动", "气息", "传统"] },
-    { id: "live_action_cinema", terms: ["realistic", "concrete scene", "narrative", "写实", "现实", "具体场景"] },
-    { id: "expressive_oil", terms: ["rough", "complex", "heavy", "dynamic", "粗粝", "复杂", "厚重", "动态"] },
-  ];
-  let winner = { id: "", score: 0 };
-  for (const rule of rules) {
-    const score = rule.terms.reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
-    if (score > winner.score) winner = { id: rule.id, score };
-  }
-  const fallbackIndex = [...text].reduce((sum, character) => sum + character.charCodeAt(0), 0) % STYLE_CATALOG.length;
-  const card = getStyleCard(winner.id) || STYLE_CATALOG[fallbackIndex] || STYLE_CATALOG[0];
-  return createCatalogStyleDecision(card, ["Deterministic fallback selected from the available source evidence."]);
+  void source;
+  return {
+    source: "custom", primaryStyleId: "custom", label: "中性纸本绘制", confidence: 0,
+    evidence: ["Unavailable"], adaptation: "Neutral medium during service interruption.", secondaryTechnique: "",
+    productionPrompt: "Use a fine paper surface with soft grain, layered pigment, clear spatial depth and restrained tonal light across the composition.",
+    executionKeywords: ["paper surface", "soft grain", "layered pigment"], avoid: [],
+  };
 }
 
 export function isStyleDecision(value: unknown): value is StyleDecision {

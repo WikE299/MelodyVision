@@ -1674,7 +1674,7 @@ export default function ResultPage() {
               : studyTrial.period === 2 ? "experience_2" : "experience_1"
             : undefined}
         />
-        <section className="relative mt-2 min-h-0 flex-1 overflow-hidden rounded-[20px] border border-[#9f6f45]/46 bg-[#1d1923]/34 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
+        <section className="mv-result relative mt-2 min-h-0 flex-1 overflow-hidden rounded-[20px] border border-[#9f6f45]/46 bg-[#1d1923]/34 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
 
           {!studyLocked && <div className="absolute right-5 top-4 z-50 flex gap-3">
               <div className="group relative">
@@ -2065,7 +2065,7 @@ export default function ResultPage() {
           ) : null}
 
           {!studyLocked && !showPlayer && (
-          <div className={`absolute bottom-1 left-[170px] z-40 h-[76px] overflow-hidden border-y border-[#9f6f45]/22 bg-[#15131c]/48 py-1 backdrop-blur-sm transition-[right] ${showAppendix ? "right-[370px]" : "right-[300px]"}`} aria-label={copy.replayTitle}>
+          <div className={`mv-replay absolute bottom-1 left-[170px] z-40 h-[76px] overflow-hidden border-y border-[#9f6f45]/22 bg-[#15131c]/48 py-1 backdrop-blur-sm transition-[right] ${showAppendix ? "right-[370px]" : "right-[300px]"}`} aria-label={copy.replayTitle}>
             {danmakuLanes.map((lane, laneIndex) => (
               <div key={laneIndex} className="mv-danmaku-lane h-1/2 overflow-hidden">
                 <div
@@ -2115,23 +2115,40 @@ export default function ResultPage() {
                   onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime || 0)}
                   onEnded={() => setIsAudioPlaying(false)}
                 />
-                <div className={`absolute bottom-1 left-4 z-50 flex h-[76px] items-center justify-center transition-[width] ${showPlayer ? "w-[620px]" : "w-[145px]"}`}>
+                <div data-expanded={showPlayer} className={`mv-player absolute bottom-1 left-4 z-50 flex h-[76px] items-center justify-center transition-[width] ${showPlayer ? "w-[620px]" : "w-[145px]"}`}>
                   {showPlayer ? (
                     <div className="flex w-full items-center gap-4 rounded-[22px] border border-[#a77b57]/46 bg-[#241f2a]/84 px-5 py-2.5 text-left shadow-[0_18px_50px_rgba(0,0,0,0.3)] backdrop-blur">
                     <button
                       type="button"
                       onClick={toggleAudio}
+                      aria-label={language === "zh" ? (isAudioPlaying ? "暂停" : "播放") : (isAudioPlaying ? "Pause" : "Play")}
                       className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#f6d3a0] text-[#2b2230] shadow-[0_0_24px_rgba(255,203,127,0.38)]"
                     >
                       {isAudioPlaying ? "Ⅱ" : "▶"}
                     </button>
-                    <span className="min-w-[120px]">
-                      <span className="block text-sm font-semibold text-[#ffe3bd]">{displayedAudioName}</span>
+                    <span className="hidden w-36 shrink-0 sm:block">
+                      <span title={displayedAudioName} className="block truncate text-sm font-semibold text-[#ffe3bd]">{displayedAudioName}</span>
                       <span className="block text-xs text-[#c8aa8e]">
                         {audioBlocked ? copy.clickMusic : isAudioPlaying ? copy.playingWithImage : copy.clickAudio}
                       </span>
                     </span>
-                    <span className="relative h-8 min-w-0 flex-1 overflow-hidden">
+                    <span className="relative h-8 min-w-0 flex-1 overflow-hidden rounded focus-within:ring-2 focus-within:ring-[#ffd083]">
+                      {!studyLocked && (
+                        <input
+                          type="range"
+                          aria-label={language === "zh" ? "播放进度" : "Playback position"}
+                          aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
+                          className="absolute inset-0 z-10 w-full cursor-pointer opacity-0"
+                          min={0}
+                          max={duration}
+                          step={0.1}
+                          disabled={!duration}
+                          value={currentTime}
+                          onChange={(event) => {
+                            if (audioRef.current) audioRef.current.currentTime = event.currentTarget.valueAsNumber;
+                          }}
+                        />
+                      )}
                       <span className="absolute left-0 right-0 top-1/2 h-px bg-[#8f6b52]/60" />
                       <span className="absolute left-0 top-1/2 h-px bg-[#ffd083]" style={{ width: `${progress}%` }} />
                       <span className="absolute inset-0 flex items-center gap-1">
@@ -2176,7 +2193,7 @@ export default function ResultPage() {
             )}
 
           {showOverview && (
-            <aside className="absolute bottom-4 left-4 top-4 z-[70] flex w-[330px] flex-col rounded-[18px] border border-[#a77b57]/50 bg-[#211c27]/94 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.52)] backdrop-blur-xl">
+            <aside className="absolute bottom-4 left-4 top-4 z-[75] flex w-[min(330px,calc(100%-2rem))] flex-col rounded-[18px] border border-[#a77b57]/50 bg-[#211c27]/94 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.52)] backdrop-blur-xl">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-[#ffe3bd]">{copy.overviewTitle}</h2>
@@ -2240,10 +2257,10 @@ export default function ResultPage() {
                 });
               }
             }}
-            className={`absolute bottom-1 right-4 z-[70] rounded-[18px] border border-[#a77b57]/44 bg-[#241f2a]/94 p-4 text-sm text-[#ffe3bd] shadow-[0_18px_50px_rgba(0,0,0,0.42)] backdrop-blur-xl transition-[width] ${showAppendix ? "w-[348px] 2xl:w-[404px]" : "w-[170px]"}`}
+            className={`mv-details absolute bottom-1 right-4 z-[70] rounded-[18px] border border-[#a77b57]/44 bg-[#241f2a]/94 p-4 text-sm text-[#ffe3bd] shadow-[0_18px_50px_rgba(0,0,0,0.42)] backdrop-blur-xl transition-[width] ${showAppendix ? "w-[348px] 2xl:w-[404px]" : "w-[170px]"}`}
           >
             <summary className="cursor-pointer font-semibold">{copy.appendix}</summary>
-            <div className="mt-4 max-h-[420px] overflow-auto pr-1">
+            <div className="mt-4 max-h-[min(420px,55dvh)] overflow-auto pr-1">
               {debugInfo?.meta?.runId && !studyTrial && (
                 <div className="rounded-[16px] border border-[#8f6b52]/34 bg-[#2d2732]/78 p-3">
                   <p className="mb-3 text-sm font-semibold">{copy.feedbackTitle}</p>
@@ -2345,7 +2362,7 @@ export default function ResultPage() {
               onClick={handleStartOver}
               aria-label={copy.startOver}
               title={copy.startOverTip}
-              className="group absolute bottom-5 right-[194px] z-[60] flex h-11 w-11 items-center justify-center rounded-full border border-[#a77b57]/44 bg-[#241f2a]/88 text-[#ffe3bd] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur transition hover:border-[#ffd083]/70 hover:bg-[#302735]"
+              className="mv-restart group absolute bottom-5 right-[194px] z-[60] flex h-11 w-11 items-center justify-center rounded-full border border-[#a77b57]/44 bg-[#241f2a]/88 text-[#ffe3bd] shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur transition hover:border-[#ffd083]/70 hover:bg-[#302735]"
             >
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" />

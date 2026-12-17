@@ -212,7 +212,7 @@ export function profileToCompatibleAnalysis(
     bpm,
     bpmConfidence: profile.rhythm.bpm.confidence,
     duration: profile.audio.durationSeconds,
-    description: `分析记录到${tempo}，整体能量${energy}、音色${brightness}、动态${dynamicRange}，检测到 ${profile.sections.length} 个结构段落。`,
+    description: profile.interpretation?.summary || `分析记录到${tempo}，整体能量${energy}、音色${brightness}、动态${dynamicRange}，检测到 ${profile.sections.length} 个结构段落。`,
     instruments: knownInstruments(metadata),
     sourceMetadata: metadata,
     tonalityCandidate: {

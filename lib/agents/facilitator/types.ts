@@ -1,7 +1,7 @@
-import type { ConversationState } from "../../contracts/conversation-state.ts";
+import type { HostDecision, ConversationState } from "../../contracts/conversation-state.ts";
 import type { VisualBrief } from "../../contracts/visual-brief.ts";
 
-export const FACILITATOR_PROFILE_VERSION = "3.0.0" as const;
+export const FACILITATOR_PROFILE_VERSION = "4.0.0" as const;
 
 export interface FacilitatorInput {
   state: ConversationState;
@@ -11,6 +11,7 @@ export interface FacilitatorInput {
 }
 
 export interface FacilitatorPlan {
+  decision?: HostDecision;
   speakerIds: string[];
   stageSubtitle: string;
   userInvitation: string;

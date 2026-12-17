@@ -44,7 +44,9 @@ const session: StudySession = {
 };
 
 test("the spatial-cue protocol keeps V2-18 questionnaire compatibility", () => {
-  assert.equal(CURRENT_STUDY_PROTOCOL_VERSION, "v2-23-comment-feedback");
+  assert.equal(CURRENT_STUDY_PROTOCOL_VERSION, "v2-24-adaptive-dialogue");
+  assert.equal(usesIntegratedQuestionnaires("v2-23-comment-feedback"), true);
+  assert.equal(usesStreamlinedQuestionnaires("v2-23-comment-feedback"), true);
   assert.equal(usesStreamlinedQuestionnaires("v2-22-host-scribe-dialogue"), true);
   assert.equal(usesStreamlinedQuestionnaires("v2-19-spatial-image-cues"), true);
   assert.equal(usesIntegratedQuestionnaires("v2-18-streamlined-questionnaires"), true);
